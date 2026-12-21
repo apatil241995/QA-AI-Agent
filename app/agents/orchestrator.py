@@ -6,19 +6,24 @@ from collections.abc import Callable
 from pathlib import Path
 
 from anthropic import AsyncAnthropic, CredentialsError
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from app.agents.loop import NO_CREDENTIALS
 from app.agents.recorder import RunRecorder
 from app.agents.team import Job, Outcome, review_alone, review_as_team
+from app.automatic import reason_to_hold, same_pull
 from app.config import Settings
-from app.context.builder import ReviewContext, build_context
+from app.context.builder import ReviewContext, SettledFinding, build_context
 from app.context.workspace import Workspace, WorkspaceError
 from app.db import SessionFactory
 from app.github.client import GitHubError, PullRequestRef, PullSource
 from app.models import Finding, Review, utcnow
-from app.schemas import ReviewStatus
+from app.schemas import FindingStatus, ReviewStatus
 
 logger = logging.getLogger(__name__)
+
+_MAX_SETTLED = 50
 
 
 def connect_claude(settings: Settings) -> AsyncAnthropic:
@@ -35,11 +40,16 @@ class Orchestrator:
         sessions: SessionFactory,
         github: PullSource,
         connect_claude: Callable[[], AsyncAnthropic],
+        *,
+        recall_decisions: bool = True,
     ) -> None:
+        """`recall_decisions`: tell the agents what people decided in earlier reviews of a PR. An
+        evaluation turns this off, because there each review has to stand on its own."""
         self._settings = settings
         self._sessions = sessions
         self._github = github
         self._connect_claude = connect_claude
+        self._recall_decisions = recall_decisions
 
     async def run(self, review_id: int) -> None:
         try:
@@ -69,6 +79,12 @@ class Orchestrator:
             merge_base_sha=pull.merge_base_sha,
             stage="Checking out the code",
         )
+        if review.automatic:
+            async with self._sessions() as session:
+                reason = await reason_to_hold(session, settings, review, pull)
+            if reason is not None:
+                await self._end(review_id, ReviewStatus.HELD, reason)
+                return
 
         folder = settings.data_dir / "workspaces"
         folder.mkdir(parents=True, exist_ok=True)
@@ -80,7 +96,7 @@ class Orchestrator:
                 clone_url=ref.clone_url,
                 head_sha=pull.head_sha,
                 merge_base_sha=pull.merge_base_sha,
-                token=self._github.token,
+                token=await self._github.clone_token(ref),
                 git_timeout=settings.git_timeout_seconds,
             )
             await self._update(review_id, stage="Reading the repository")
@@ -88,6 +104,8 @@ class Orchestrator:
             if not context.files:
                 await self._finish_without_review(review_id, context)
                 return
+            if self._recall_decisions:
+                context.settled = await self._settled_findings(ref)
             outcome = await self._review(review_id, context, claude)
             await self._store(review_id, context, outcome)
 
@@ -106,6 +124,20 @@ class Orchestrator:
 
         job = Job(claude, context, settings, recorder, budget, on_stage=show)
         return await (review_as_team(job) if settings.review_mode == "team" else review_alone(job))
+
+    async def _settled_findings(self, ref: PullRequestRef) -> list[SettledFinding]:
+        """What was posted or rejected in earlier reviews of this PR, newest first."""
+        settled = [FindingStatus.PUBLISHED, FindingStatus.REJECTED]
+        async with self._sessions() as session:
+            findings = await session.scalars(
+                select(Finding)
+                .join(Review)
+                .where(same_pull(ref), Finding.status.in_(settled))
+                .options(selectinload(Finding.decisions))
+                .order_by(Finding.id.desc())
+                .limit(_MAX_SETTLED)
+            )
+            return [_settled(finding) for finding in findings]
 
     async def _store(self, review_id: int, context: ReviewContext, outcome: Outcome) -> None:
         incomplete = [*context.incomplete_reasons, *outcome.incomplete]
@@ -145,19 +177,28 @@ class Orchestrator:
         )
 
     async def _fail(self, review_id: int, reason: str) -> None:
-        await self._update(
-            review_id,
-            status=ReviewStatus.FAILED,
-            stage=None,
-            error=reason,
-            finished_at=utcnow(),
-        )
+        await self._end(review_id, ReviewStatus.FAILED, reason)
+
+    async def _end(self, review_id: int, status: ReviewStatus, reason: str) -> None:
+        await self._update(review_id, status=status, stage=None, error=reason, finished_at=utcnow())
 
     async def _update(self, review_id: int, **values: object) -> None:
         async with self._sessions.begin() as session:
             review = await session.get_one(Review, review_id)
             for name, value in values.items():
                 setattr(review, name, value)
+
+
+def _settled(finding: Finding) -> SettledFinding:
+    last = finding.decisions[-1] if finding.decisions else None
+    return SettledFinding(
+        title=finding.title,
+        path=finding.path,
+        line=finding.start_line,
+        reject_reason=last.reject_reason if last else None,
+        note=last.note if last else None,
+        posted=finding.status == FindingStatus.PUBLISHED,
+    )
 
 
 def _coverage(context: ReviewContext, incomplete: list[str], outcome: Outcome) -> dict:
@@ -168,6 +209,7 @@ def _coverage(context: ReviewContext, incomplete: list[str], outcome: Outcome) -
         "incomplete": incomplete,
         "linter_failures": context.linter_failures,
         "dropped_findings": outcome.dropped,
+        "not_repeated": len(context.settled),
         "ruled_out": [
             {
                 "title": item.finding.draft.title,

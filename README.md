@@ -4,11 +4,13 @@ Reviews GitHub pull requests with Claude. It reads the diff together with the re
 repository, reports bugs, logic errors, security holes, performance problems and quality issues, and
 suggests fixes. Works on Python, TypeScript and JavaScript.
 
-You decide what happens to each finding in a web dashboard. Only findings you approve are posted to
+Paste the URL of a PR, or let reviews start by themselves when a PR is opened or updated. Either way,
+you decide what happens to each finding in a web dashboard. Only findings you approve are posted to
 the PR.
 
-**Status:** phase 4 of 5. The evaluation and the team of agents are built and tested with stand-ins
-for Claude. Still to do: the first real scores, which decide whether the team becomes the default.
+**Status:** all five phases are built and tested with stand-ins for Claude and GitHub. Still to do:
+the first reviews with the real services, and the first real scores, which decide whether the team of
+agents becomes the default.
 
 ## Set up
 
@@ -48,14 +50,16 @@ the result.
 | `completed` | The whole PR was reviewed. No findings means none were found. |
 | `partial` | The findings are usable, but something was left out. See `coverage.incomplete`. |
 | `failed` | There is no result. See `error`. |
+| `held` | An automatic review that was not started. See `error`. |
 
 ### What gets posted
 
-- One GitHub review, as a comment from the account that owns your token. It never approves or blocks
-  the PR.
+- One GitHub review, as a comment from your GitHub App, or from the account that owns your token. It
+  never approves or blocks the PR.
 - Findings on changed lines become inline comments. The others go in the summary.
 - A review can be posted once. After that its findings are locked.
-- If the PR has new commits since the review, posting is refused. Review the PR again.
+- If the PR has new commits since the review, posting is refused. Review the PR again. The agents are
+  told which findings you posted or rejected before, so that they do not raise them again.
 - If GitHub does not answer, the review is marked `unconfirmed`. Trying again first looks for the
   review on the PR, and posts only if it is not there.
 
@@ -74,10 +78,78 @@ agent -X POST localhost:8000/api/reviews/1/publish     # posts to GitHub
 
 All fields are described at http://localhost:8000/docs.
 
+## Automatic reviews
+
+With a GitHub App, a review starts when a PR is opened, reopened, marked as ready or gets new
+commits. Nothing is posted by itself: findings wait for you in the dashboard.
+
+### What starts, and what does not
+
+| Rule | Why |
+|---|---|
+| Only repositories in `AUTO_REVIEW_REPOS` | Being installed somewhere is not enough to send code to Claude |
+| Not drafts, and not PRs from forks | Anyone can open a PR from a fork, which would let strangers spend your money |
+| Not updates from Dependabot or Renovate | They come in large numbers and would use up the daily limit |
+| Only while `AUTO_REVIEW_DAILY_COST_USD` has room for a full `MAX_COST_USD` | Limits what 24 hours of automatic reviews can cost |
+| Each commit once, after a wait of `AUTO_REVIEW_WAIT_SECONDS` | Several pushes in a row become one review |
+
+A review that is held back shows up as "Not started" with the reason, and you can start it with one
+click. Reviews you start yourself follow none of these rules and go first in the queue.
+
+### Set it up
+
+1. **Make the server reachable.** GitHub has to reach `/webhooks/github` over HTTPS. If the server
+   runs on your own computer, use a tunnel, for example:
+
+   ```bash
+   brew install cloudflared
+   cloudflared tunnel --url http://localhost:8000   # prints an address, new at each start
+   ```
+
+   The dashboard stays private: under any other host name than those in `ALLOWED_HOSTS`, the server
+   answers only to `/webhooks/github`. This relies on the tunnel passing on the original host name,
+   so do not use options that rewrite it.
+
+2. **Register the App.** Open this link with your address in place of `YOUR-HOST`. The permissions
+   and the event are filled in. Choose a name, any homepage URL and a webhook secret
+   (`openssl rand -hex 32`).
+
+   ```
+   https://github.com/settings/apps/new?public=false&webhook_active=true&webhook_url=https://YOUR-HOST/webhooks/github&contents=read&pull_requests=write&events[]=pull_request
+   ```
+
+   For an organization, start the link with `https://github.com/organizations/NAME/settings/apps/new`.
+
+3. **Create a private key** on the App's page and keep the file outside this folder. Then install the
+   App on the repositories you want ("Install App").
+
+4. **Fill in `.env`** and restart the server:
+
+   ```bash
+   GITHUB_APP_ID=123456
+   GITHUB_APP_PRIVATE_KEY_PATH=~/keys/pr-review-agent.pem
+   GITHUB_WEBHOOK_SECRET=...            # the same as on GitHub
+   AUTO_REVIEW_REPOS=owner/repo, owner/other
+   ```
+
+5. **Check it:** `.venv/bin/python -m app.check` says what is missing. It is free.
+
+### Good to know
+
+- **The App replaces the token** where it is installed. Each job gets its own one-hour token for one
+  repository. Only posting gets one that can write.
+- **If the server was off,** GitHub does not repeat its events. The server looks for missed ones at
+  the start and every ten minutes, and asks GitHub to send them again. This works for three days.
+- **If nothing happens,** look at the App's page on GitHub, under Advanced, Recent Deliveries. The
+  answer to each event says what was done with it, or why it was ignored.
+- **Without an App,** a webhook in the settings of one repository works too, together with
+  `GITHUB_TOKEN`. Choose the content type `application/json` and only "Pull requests" events. Missed
+  events are then not repeated.
+
 ## How it works
 
 ```
-PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check findings
+PR URL or event -> fetch PR and check it out -> build context -> reviewer agent -> check findings
        -> you decide in the dashboard -> post to the PR
 ```
 
@@ -88,6 +160,8 @@ PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check 
 | `app/context` | Checks out the code, indexes definitions and usages, runs linters |
 | `app/agents` | The agent loop, its tools and prompts, the team and its checker |
 | `app/worker.py` | Takes queued reviews from the database, one at a time |
+| `app/automatic.py` | The rules for reviews that nobody asked for |
+| `app/api/webhooks.py` | Receives events from GitHub and checks their signature |
 | `evals` | Measures the agent on real PRs. Not needed to run the app |
 
 - **Context before the model.** Ordinary code works out what changed and who uses it, so the agent

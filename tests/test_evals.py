@@ -262,6 +262,20 @@ async def test_people_label_new_findings(tmp_path, settings, cases):
         assert scores[0].problem == "not graded yet"
 
 
+async def test_judging_a_run_does_not_change_its_later_reviews(tmp_path, settings, cases):
+    claude = FakeClaude(answer([CALLER]), answer([CALLER]))
+    async with await start_run(tmp_path / "run", settings, cases[:1], 2) as run:
+        one_review = Budget(settings.max_cost_usd)
+        await review_all(run, settings, cases, lambda: claude.client, one_review, parallel=1)
+        async with run.sessions() as session:
+            change = FindingUpdate(status="rejected", reject_reason="intended")
+            await services.decide(session, 1, change)
+        assert len(claude.requests) == 1
+        await review_all(run, settings, cases, lambda: claude.client, Budget(100), parallel=1)
+    assert len(claude.requests) == 2
+    assert "settled_findings" not in str(claude.requests)
+
+
 async def test_labelling_cannot_spend_or_post(tmp_path, settings, cases):
     """The findings are about other people's PRs, so posting them must be impossible."""
     folder = tmp_path / "run"

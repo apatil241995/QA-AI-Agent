@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+*.pem
 data/
 .DS_Store
 evals/cases/private/

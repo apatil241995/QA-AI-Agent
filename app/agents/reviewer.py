@@ -7,7 +7,7 @@ from typing import Any
 from anthropic import AsyncAnthropic
 
 from app.agents.loop import AgentResult, Limits, OnTurn, run_agent
-from app.agents.prompts import REVIEWER_SYSTEM, reviewer_task
+from app.agents.prompts import REVIEWER_SYSTEM, reviewer_task, settled_findings
 from app.agents.tools import Toolbox
 from app.context.builder import ReviewContext
 from app.context.workspace import WorkspaceError
@@ -66,7 +66,10 @@ async def run_reviewer(
 
 def pull_request_block(context: ReviewContext) -> dict[str, Any]:
     """Cached separately from what follows it, so that several reviewers can share it."""
-    return {"type": "text", "text": context.render(), "cache_control": {"type": "ephemeral"}}
+    text = context.render()
+    if context.settled:
+        text += "\n\n" + settled_findings(context.settled, context.boundary)
+    return {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
 
 
 def check_findings(context: ReviewContext, output: ReviewOutput, run_id: int) -> CheckedFindings:

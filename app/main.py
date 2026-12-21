@@ -10,14 +10,14 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.agents.orchestrator import Orchestrator, connect_claude
-from app.api import findings, reviews
+from app.api import findings, reviews, webhooks
 from app.api.deps import SessionDep
 from app.auth import Auth, LoginRequired
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory, migrate
+from app.github.app import GitHubApp, keep_redelivering
 from app.github.client import GitHubClient
 from app.github.publisher import Publisher
 from app.services import NotFoundError
@@ -45,10 +45,11 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         token = settings.github_token.get_secret_value() if settings.github_token else None
+        github_app = GitHubApp.from_settings(settings)
         engine = create_engine(settings.resolved_database_url)
         await migrate(engine)
         sessions = create_session_factory(engine)
-        github_client = github or GitHubClient(token)
+        github_client = github or GitHubClient(token, app=github_app)
         publisher = Publisher(sessions, github_client)
         await publisher.recover()
         orchestrator = Orchestrator(
@@ -58,13 +59,18 @@ def create_app(
         app.state.sessions = sessions
         app.state.worker = worker
         app.state.publisher = publisher
+        app.state.has_github_app = github_app is not None
         if generated:
             logger.warning("APP_PASSWORD is not set. Password for this run: %s", generated)
-        task = None if labelling else asyncio.create_task(worker.run_forever())
+        tasks = []
+        if not labelling:
+            tasks.append(asyncio.create_task(worker.run_forever()))
+            if github_app and settings.auto_review_repos:
+                tasks.append(asyncio.create_task(keep_redelivering(github_app)))
         try:
             yield
         finally:
-            if task:
+            for task in tasks:
                 # A review in progress is picked up again at the next start.
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -73,12 +79,14 @@ def create_app(
 
     app = FastAPI(title="PR review agent", lifespan=lifespan)
     # Stops other websites from reaching this local server through DNS rebinding.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    app.add_middleware(webhooks.OnlyWebhooksFromOutside, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(SecurityHeaders)
     app.state.auth = Auth(password)
     app.state.labelling = labelling
+    app.state.settings = settings
     app.include_router(reviews.router)
     app.include_router(findings.router)
+    app.include_router(webhooks.router)
     app.include_router(web.router)
     static = Path(web.__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=static), name="static")

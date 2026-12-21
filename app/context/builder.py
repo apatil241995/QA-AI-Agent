@@ -35,6 +35,18 @@ class ChangedSymbol:
     references: list[Reference]
 
 
+@dataclass(frozen=True, slots=True)
+class SettledFinding:
+    """A finding from an earlier review of the same PR that a person has dealt with."""
+
+    title: str
+    path: str
+    line: int
+    posted: bool
+    reject_reason: str | None
+    note: str | None
+
+
 @dataclass
 class ReviewContext:
     pull: PullRequest
@@ -46,6 +58,7 @@ class ReviewContext:
     symbols: list[ChangedSymbol]
     hints: list[Hint]
     linter_failures: dict[str, str]
+    settled: list[SettledFinding] = field(default_factory=list)
     # Marks where untrusted text starts and ends. Random, so a PR cannot forge the closing tag.
     boundary: str = field(default_factory=lambda: secrets.token_hex(8))
 

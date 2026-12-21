@@ -5,6 +5,7 @@ import pytest
 
 from app.auth import COOKIE
 from app.config import Settings
+from app.models import AgentRun, Finding, Review
 from tests.conftest import PASSWORD, PY_HEAD
 from tests.fakes import FakeClaude, FakeGitHub, FakeTeam, GitRepo, answer, finding, rulings
 from tests.test_app import TOKEN, URL, finished, github, serve
@@ -302,3 +303,60 @@ async def test_team_results_are_explained(settings: Settings, github: FakeGitHub
     assert "Same as “Kept”" in page
     assert "Performance reviewer: completed, $0.00" in page
     assert "<script>alert" not in page
+
+
+async def test_held_and_replaced_reviews(settings: Settings, github: FakeGitHub):
+    async with serve(settings, github, FakeClaude()) as client:
+        async with client._transport.app.state.sessions.begin() as session:
+            common = {"owner": "octo", "repo": "app", "head_sha": github.pull["head"]["sha"]}
+            for number, status, posted in [
+                (7, "completed", None),
+                (7, "completed", "posted"),
+                (7, "partial", None),
+                (8, "completed", None),
+            ]:
+                review = Review(
+                    **common, pr_number=number, status=status, publish_status=posted, summary="x"
+                )
+                run = AgentRun(role="reviewer", model="m", review=review)
+                session.add(run)
+                await session.flush()
+                extra = {"agent_run_id": run.id, "snippet": "", "in_diff": True}
+                session.add(Finding(review_id=review.id, **finding(), **extra))
+            session.add(
+                Review(
+                    **common,
+                    pr_number=9,
+                    status="held",
+                    automatic=True,
+                    error=f"Because. {HOSTILE}",
+                )
+            )
+        await sign_in(client)
+        listing = (await client.get("/")).text
+        rows = re.findall(r'<li>.*?href="/reviews/(\d)".*?</li>', listing, re.DOTALL)
+        assert rows == ["5", "4", "3", "2", "1"]
+        badges = re.findall(r'<span class="badge[^"]*">([^<]+)</span>', listing)
+        assert badges == [
+            *("Not started", "1 to decide", "1 to decide", "Partial", "Posted", "Replaced"),
+        ]
+        assert listing.count("· automatic") == 1
+
+        pages = [(await client.get(f"/reviews/{number}")).text for number in range(1, 6)]
+        assert ["newer review" in page for page in pages] == [True, False, False, False, False]
+        assert 'href="/reviews/3">newer review' in pages[0]
+        assert "was not started. Because." in pages[4]
+        assert "Review this PR now" in pages[4]
+        assert "<script" not in pages[4]
+
+
+@pytest.mark.parametrize("has_app", [True, False])
+async def test_preview_says_who_posts(settings: Settings, github: FakeGitHub, has_app: bool):
+    async with serve(settings, github, FakeClaude(answer([finding()]))) as client:
+        await client.post("/api/reviews", json={"pr_url": URL})
+        await finished(client, 1)
+        await client.patch("/api/findings/1", json={"status": "approved"})
+        client._transport.app.state.has_github_app = has_app
+        await sign_in(client)
+        page = (await client.get("/reviews/1/publish")).text
+    assert ("from your GitHub App" in page) is has_app

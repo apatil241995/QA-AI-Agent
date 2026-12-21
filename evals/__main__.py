@@ -308,7 +308,13 @@ def _label(settings: Settings, name: str) -> None:
     print(f"{asyncio.run(prepare())} new findings to judge at http://localhost:8001")
     print(f"When you are done: python -m evals save-labels {name}")
     isolated = settings.model_copy(
-        update={"data_dir": folder, "database_url": None, "github_token": None}
+        update={
+            "data_dir": folder,
+            "database_url": None,
+            "github_token": None,
+            "github_app_id": None,
+            "github_webhook_secret": None,
+        }
     )
     uvicorn.run(create_app(isolated, labelling=name), port=8001, log_level="warning")
 

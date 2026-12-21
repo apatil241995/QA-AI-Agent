@@ -18,7 +18,7 @@
   <li>
     <a href="/reviews/{{ review.id }}">
       <strong>{{ review.title or "Pull request " ~ review.pr_number }}</strong>
-      <span class="meta">{{ review.owner }}/{{ review.repo }} #{{ review.pr_number }} · {{ review.created_at.strftime("%d %b %Y, %H:%M") }} UTC</span>
+      <span class="meta">{{ review.owner }}/{{ review.repo }} #{{ review.pr_number }} · {{ review.created_at.strftime("%d %b %Y, %H:%M") }} UTC{% if review.automatic %} · automatic{% endif %}</span>
     </a>
     <span class="state">
       {% if review.publish_status == "posted" %}<span class="badge good">Posted</span>
@@ -26,6 +26,8 @@
       {% elif review.publish_status == "unconfirmed" %}<span class="badge warn">Check posting</span>
       {% elif review.status in ("queued", "running") %}<span class="badge">{{ review.stage or "Queued" }}</span>
       {% elif review.status == "failed" %}<span class="badge bad">Failed</span>
+      {% elif review.status == "held" %}<span class="badge warn">Not started</span>
+      {% elif review.id in replaced %}<span class="badge">Replaced</span>
       {% elif count.pending %}<span class="badge todo">{{ count.pending }} to decide</span>
       {% elif labelling and count %}<span class="badge good">Judged</span>
       {% elif count.approved %}<span class="badge todo">Ready to post</span>

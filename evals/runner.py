@@ -66,11 +66,14 @@ class PinnedPulls:
     """Serves pull requests from the case files instead of from GitHub."""
 
     def __init__(self, cases: list[Case], token: str | None) -> None:
-        self.token = token
+        self._token = token
         self._pulls = {case.ref: case.to_pull() for case in cases}
 
     async def get_pull_request(self, ref: PullRequestRef) -> PullRequest:
         return self._pulls[ref]
+
+    async def clone_token(self, ref: PullRequestRef) -> str | None:
+        return self._token
 
 
 class Budget:
@@ -200,7 +203,9 @@ async def review_all(
     """Run the queued reviews. Stops early when the next one might not fit in the budget."""
     settings = settings.model_copy(update={"data_dir": run.folder, "database_url": None})
     token = settings.github_token.get_secret_value() if settings.github_token else None
-    orchestrator = Orchestrator(settings, run.sessions, PinnedPulls(cases, token), connect)
+    orchestrator = Orchestrator(
+        settings, run.sessions, PinnedPulls(cases, token), connect, recall_decisions=False
+    )
     queue = Worker(run.sessions, orchestrator)
     await queue.recover()
     if retry_failed:

@@ -135,6 +135,8 @@ async def review_list(
         reviews=reviews,
         counts=counts,
         older=older,
+        # In an evaluation, several reviews of one PR are all wanted.
+        replaced={} if request.app.state.labelling else await services.replaced_by(db, reviews),
     )
 
 
@@ -161,6 +163,8 @@ async def review_page(
         login.flash = None  # the page shows this message anyway
     active = review.status in {ReviewStatus.QUEUED, ReviewStatus.RUNNING}
     findings = sorted(review.findings, key=_by_importance)
+    labelling = request.app.state.labelling
+    replaced = {} if labelling else await services.replaced_by(db, [review])
     return _page(
         request,
         login,
@@ -170,6 +174,7 @@ async def review_page(
         counts=Counter(finding.status for finding in findings),
         agents={run.id: ROLE_LABELS.get(run.role, run.role) for run in review.agent_runs},
         not_ready=_not_ready(review),
+        newer=replaced.get(review.id),
         active=active,
         refresh=active or review.publish_status == PublishStatus.POSTING,
     )
@@ -254,7 +259,14 @@ async def publish_page(
     except PublishError as error:
         login.flash = ("error", str(error))
         return _go(f"/reviews/{review_id}")
-    return _page(request, login, "publish.html", review=review, post=post)
+    return _page(
+        request,
+        login,
+        "publish.html",
+        review=review,
+        post=post,
+        has_app=request.app.state.has_github_app,
+    )
 
 
 @router.post("/reviews/{review_id}/publish", dependencies=[NotWhileLabelling])

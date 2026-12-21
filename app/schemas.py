@@ -35,6 +35,8 @@ class ReviewStatus(StrEnum):
     # Findings are usable, but part of the review did not happen. See `coverage`.
     PARTIAL = "partial"
     FAILED = "failed"
+    # An automatic review that was not started. `error` says why.
+    HELD = "held"
 
 
 class RunStatus(StrEnum):
@@ -199,6 +201,7 @@ class ReviewSummaryOut(BaseModel):
     pr_url: str
     title: str | None
     status: ReviewStatus
+    automatic: bool
     stage: str | None
     error: str | None
     created_at: datetime

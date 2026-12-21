@@ -3,7 +3,7 @@
 {% block main %}
 <h1>Post to GitHub?</h1>
 <p class="meta">{{ review.title }} · {{ review.owner }}/{{ review.repo }} #{{ review.pr_number }}</p>
-<p>This text will appear on the pull request, under the account that owns your GitHub token. It can only be posted once. It does not approve or block the PR. If GitHub refuses a comment on a line, all findings go in the summary instead.</p>
+<p>This text will appear on the pull request, {% if has_app %}from your GitHub App, or from the account that owns your GitHub token if the App is not installed there{% else %}under the account that owns your GitHub token{% endif %}. It can only be posted once. It does not approve or block the PR. If GitHub refuses a comment on a line, all findings go in the summary instead.</p>
 <div class="actions">
   <form method="post" action="/reviews/{{ review.id }}/publish">
     {% include "_csrf.html" %}<button class="primary">Post to GitHub</button>

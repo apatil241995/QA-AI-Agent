@@ -4,6 +4,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.automatic import drop_held, same_pull
 from app.github.client import PullRequestRef
 from app.models import Decision, Finding, Review
 from app.schemas import FindingStatus, FindingUpdate, ReviewStatus
@@ -24,21 +25,44 @@ async def submit_review(session: AsyncSession, worker: Worker, pr_url: str) -> t
     The second value says whether a new review was created.
     """
     ref = PullRequestRef.from_url(pr_url)
+    await drop_held(session, ref)
+    # There can be two: one that is running, and one that waits for the commits pushed since.
     active = await session.scalar(
-        select(Review).where(
-            Review.owner == ref.owner,
-            Review.repo == ref.repo,
-            Review.pr_number == ref.number,
-            Review.status.in_([ReviewStatus.QUEUED, ReviewStatus.RUNNING]),
-        )
+        select(Review)
+        .where(same_pull(ref), Review.status.in_([ReviewStatus.QUEUED, ReviewStatus.RUNNING]))
+        .order_by(Review.id.desc())
+        .limit(1)
     )
     if active is not None:
+        if active.automatic and active.status == ReviewStatus.QUEUED:
+            # Now a person wants it: no waiting, and the rules for automatic reviews do not apply.
+            active.automatic, active.not_before, active.stage = False, None, None
+        await session.commit()
+        worker.wake()
         return active, False
     review = Review(owner=ref.owner, repo=ref.repo, pr_number=ref.number)
     session.add(review)
     await session.commit()
     worker.wake()
     return review, True
+
+
+async def replaced_by(session: AsyncSession, reviews: list[Review]) -> dict[int, int]:
+    """Which of these reviews have a newer finished one of the same PR, and the newest one's id."""
+    finished = await session.execute(
+        select(Review.id, Review.owner, Review.repo, Review.pr_number)
+        .where(
+            Review.pr_number.in_({review.pr_number for review in reviews}),
+            Review.status.in_([ReviewStatus.COMPLETED, ReviewStatus.PARTIAL]),
+        )
+        .order_by(Review.id)
+    )
+    newest = {(owner.lower(), repo.lower(), number): id_ for id_, owner, repo, number in finished}
+    found = {
+        review.id: newest.get((review.owner.lower(), review.repo.lower(), review.pr_number), 0)
+        for review in reviews
+    }
+    return {old: new for old, new in found.items() if new > old}
 
 
 async def get_review(session: AsyncSession, review_id: int) -> Review:

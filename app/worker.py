@@ -70,18 +70,21 @@ class Worker:
             )
 
     async def claim(self) -> int | None:
-        """Take the oldest queued review and mark it as running."""
-        oldest = (
+        """Mark the next queued review as running. Those a person asked for go first."""
+        following = (
             select(Review.id)
-            .where(Review.status == ReviewStatus.QUEUED)
-            .order_by(Review.id)
+            .where(
+                Review.status == ReviewStatus.QUEUED,
+                Review.not_before.is_(None) | (Review.not_before <= utcnow()),
+            )
+            .order_by(Review.automatic, Review.id)
             .limit(1)
             .scalar_subquery()
         )
         async with self._sessions.begin() as session:
             return await session.scalar(
                 update(Review)
-                .where(Review.id == oldest, Review.status == ReviewStatus.QUEUED)
+                .where(Review.id == following, Review.status == ReviewStatus.QUEUED)
                 .values(
                     status=ReviewStatus.RUNNING,
                     attempts=Review.attempts + 1,

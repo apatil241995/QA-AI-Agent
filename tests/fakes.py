@@ -1,15 +1,22 @@
 """Stand-ins for the two outside services. The real SDKs talk to these over a fake transport."""
 
+import asyncio
+import functools
 import json
 import subprocess
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx2
+import jwt
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.agents.prompts import TEAM, VERIFIER_SYSTEM
+from app.github.app import GitHubApp
 from app.github.client import GitHubClient
 
 DEFAULT_USAGE = {
@@ -71,6 +78,8 @@ class FakeClaude:
             max_retries=0,
             http_client=DefaultAsyncHttpxClient(transport=httpx2.MockTransport(self._handle)),
         )
+        # The app opens a client for each review and closes it. Here, all reviews share this one.
+        self.client.close = self._stay_open
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         assert request.url.path == "/v1/messages"
@@ -84,6 +93,9 @@ class FakeClaude:
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, content=_stream(item)
         )
+
+    async def _stay_open(self) -> None:
+        pass
 
     def _next(self, body: dict) -> Any:
         return self._replies.pop(0)
@@ -180,8 +192,11 @@ class FakeGitHub:
             "title": "Change users",
             "body": "Makes users better.",
             "user": {"login": "octocat"},
-            "base": {"ref": "main", "sha": base},
-            "head": {"ref": "feature", "sha": head},
+            "state": "open",
+            "draft": False,
+            "merged_at": None,
+            "base": {"ref": "main", "sha": base, "repo": {"id": 1, "private": False}},
+            "head": {"ref": "feature", "sha": head, "repo": {"id": 1}},
         }
         self.merge_base = merge_base or base
         self.status = 200
@@ -216,6 +231,88 @@ class FakeGitHub:
         if outcome in {"lost request", "lost reply"}:
             raise httpx2.ReadTimeout("no answer", request=request)
         return httpx2.Response(200, json=self.posted[-1])
+
+
+@functools.cache
+def app_key() -> tuple[str, rsa.RSAPublicKey]:
+    """(private key file, public key)"""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    )
+    return pem.decode(), key.public_key()
+
+
+class FakeApp:
+    """GitHub's side of a GitHub App that is installed on octo/app."""
+
+    def __init__(self) -> None:
+        self.status = 200
+        self.requested = asyncio.Event()
+        self.issued: list[dict] = []
+        self.redelivered: list[int] = []
+        self.deliveries: list[dict] = []
+        self.details = {
+            "name": "Reviewer",
+            "html_url": "https://github.com/apps/reviewer",
+            "permissions": {"contents": "read", "pull_requests": "write", "metadata": "read"},
+            "events": ["pull_request"],
+        }
+        self.webhook_url = "https://reviews.example/webhooks/github"
+        self.app = GitHubApp("123", app_key()[0], transport=httpx2.MockTransport(self._handle))
+
+    def delivery(
+        self, guid: str, status_code: int = 502, *, days_ago: float = 0, event: str = "pull_request"
+    ) -> dict:
+        when = datetime.now(UTC) - timedelta(days=days_ago)
+        item = {
+            "id": len(self.deliveries) + 1,
+            "guid": guid,
+            "event": event,
+            "status": "OK" if status_code < 300 else "failed to connect to host",
+            "status_code": status_code,
+            "delivered_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        self.deliveries.append(item)
+        return item
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requested.set()
+        token = request.headers["authorization"].removeprefix("Bearer ")
+        claims = jwt.decode(token, app_key()[1], algorithms=["RS256"])
+        assert claims["iss"] == "123"
+        if self.status != 200:
+            return httpx2.Response(self.status, json={"message": "nope"})
+        path = request.url.path
+        if path == "/repos/octo/app/installation":
+            return httpx2.Response(200, json={"id": 99})
+        if path.endswith("/installation"):
+            return httpx2.Response(404, json={"message": "Not Found"})
+        if path == "/app/installations/99/access_tokens":
+            self.issued.append(json.loads(request.content))
+            return httpx2.Response(201, json={"token": f"app-token-{len(self.issued)}"})
+        if path == "/app/hook/config":
+            return httpx2.Response(200, json={"url": self.webhook_url})
+        if path == "/app/hook/deliveries":
+            return self._page(request)
+        if path.endswith("/attempts"):
+            self.redelivered.append(int(path.split("/")[-2]))
+            return httpx2.Response(202, json={})
+        assert path == "/app"
+        return httpx2.Response(200, json=self.details)
+
+    def _page(self, request: httpx2.Request) -> httpx2.Response:
+        start = int(request.url.params.get("cursor", 0))
+        size = int(request.url.params["per_page"])
+        more = start + size < len(self.deliveries)
+        following = f"https://api.github.com/app/hook/deliveries?cursor={start + size}"
+        return httpx2.Response(
+            200,
+            json=self.deliveries[start : start + size],
+            headers={"link": f'<{following}>; rel="next"'} if more else {},
+        )
 
 
 class GitRepo:

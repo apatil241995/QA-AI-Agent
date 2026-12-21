@@ -7,12 +7,18 @@
   <a href="{{ review.pr_url }}" rel="noreferrer">{{ review.owner }}/{{ review.repo }} #{{ review.pr_number }}</a>
   {% if review.head_sha %}· commit <code>{{ review.head_sha[:10] }}</code>{% endif %}
   {% if review.agent_runs %}· ${{ "%.2f"|format(review.cost_usd) }}{% endif %}
+  {% if review.automatic %}· automatic{% endif %}
 </p>
 
 {% if active %}
 <p class="notice info">{{ review.stage or "Waiting in the queue" }}. This page refreshes by itself.</p>
 {% elif review.status == "failed" %}
 <p class="notice error">The review failed. {{ review.error }}</p>
+{% elif review.status == "held" %}
+<p class="notice warn">This automatic review was not started. {{ review.error }}</p>
+{% endif %}
+{% if newer and review.publish_status != "posted" %}
+<p class="notice info">There is a <a href="/reviews/{{ newer }}">newer review</a> of this pull request.</p>
 {% endif %}
 
 {% if review.summary %}<p class="summary">{{ review.summary }}</p>{% endif %}
@@ -145,7 +151,7 @@
   {% if not labelling %}
   <form method="post" action="/reviews">
     {% include "_csrf.html" %}<input type="hidden" name="pr_url" value="{{ review.pr_url }}">
-    <button>Review this PR again</button>
+    <button>{{ "Review this PR now" if review.status == "held" else "Review this PR again" }}</button>
   </form>
   {% endif %}
   {% if coverage.ruled_out %}
@@ -165,6 +171,7 @@
       {% if agents|length > 1 %}{% for run in review.agent_runs %}<li>{{ agents[run.id]|capitalize }}: {{ run.status }}, ${{ "%.2f"|format(run.cost_usd) }}</li>{% endfor %}{% endif %}
       {% for file in coverage.skipped_files %}<li>Skipped {{ file.path }} ({{ file.reason }})</li>{% endfor %}
       {% for name, reason in coverage.linter_failures.items() %}<li>The {{ name }} linter did not run: {{ reason }}</li>{% endfor %}
+      {% if coverage.not_repeated %}<li>Told to leave out {{ coverage.not_repeated }} {{ "finding" if coverage.not_repeated == 1 else "findings" }} that you posted or rejected in earlier reviews of this PR</li>{% endif %}
       {% for item in coverage.dropped_findings %}<li>Dropped a finding that pointed at missing code. {{ item }}</li>{% endfor %}
     </ul>
   </details>

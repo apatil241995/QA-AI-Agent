@@ -40,6 +40,9 @@ class Review(Base):
     status: Mapped[str] = mapped_column(String(20), default=ReviewStatus.QUEUED, index=True)
     stage: Mapped[str | None] = mapped_column(String(100))
     attempts: Mapped[int] = mapped_column(default=0)
+    # Started by an event on GitHub and not by a person.
+    automatic: Mapped[bool] = mapped_column(default=False)
+    not_before: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
     # What was and was not looked at: skipped files, failed linters, dropped findings.
