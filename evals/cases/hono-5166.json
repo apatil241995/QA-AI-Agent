@@ -1,0 +1,18 @@
+{
+  "id": "hono-5166",
+  "language": "typescript",
+  "owner": "honojs",
+  "repo": "hono",
+  "number": 5166,
+  "merged": "2026-07-26T05:14:06Z",
+  "base_branch": "main",
+  "head_sha": "0c7ad71f948033708cd23c2e0043124a835d4134",
+  "merge_base_sha": "c285f9a498623fe0d2992b31c77b3738c0c0a54d",
+  "title": "fix(jsx): handle useSyncExternalStore subscription and snapshot changes",
+  "body": "fixes #5162\r\n\r\nThe reported issue can be addressed by making the subscription effect depend on `subscribe`. This PR goes slightly further and also handles changes to `getSnapshot`:\r\n\r\n- Re-subscribe when `subscribe` changes.\r\n- Keep the previous subscription active until the new subscription is installed during the effect flush.\r\n- Read the snapshot during render so a changed `getSnapshot` is reflected without waiting for a store notification.\r\n- Re-check the latest snapshot after subscribing to avoid missing an update between render and effect execution.\r\n- Add regression tests for changing `subscribe` and `getSnapshot`.\r\n\r\nWhile investigating this, I also explored fixing the underlying deferred effect and cleanup behavior. Since that would affect all effect hooks and needs broader review, it is intentionally kept out of this PR; see the draft PoC in #5165.\r\n\r\n\r\n### The author should do the following, if applicable\r\n\r\n- [x] Add tests\r\n- [x] Run tests\r\n- [x] `bun run format:fix && bun run lint:fix` to format the code",
+  "why": "Believed sound: in the five months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

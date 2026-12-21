@@ -7,3 +7,4 @@ __pycache__/
 .env
 data/
 .DS_Store
+evals/cases/private/

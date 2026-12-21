@@ -1,0 +1,30 @@
+{
+  "id": "nuxt-35699",
+  "language": "typescript",
+  "owner": "nuxt",
+  "repo": "nuxt",
+  "number": 35699,
+  "merged": "2026-07-19T17:54:25Z",
+  "base_branch": "main",
+  "head_sha": "98baab1f871cca131d2ed7646aabe91a3fd62cdf",
+  "merge_base_sha": "92c48c8210b645d2baca0d120bd4dcc465232092",
+  "title": "feat(nuxt): support grouping folders in component directories",
+  "body": "### 🔗 Linked issue\r\n\r\nCloses #29519 \r\n\r\n### 📚 Description\r\n\r\nAdded support for grouping folders in components directories.  \r\nIt excludes the name of the grouping folder from the component names.\r\n\r\nThis change does NOT include grouping pages though. I can investigate and possibly add that too if needed!",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "index now counts positions in `componentPrefixParts`, which leaves out grouping folders, but the check for repeated names still reads `prefixParts` at that index. Inside a grouping folder it compares the wrong folders, so `components/(admin)/user/user/User.vue` is named user-user instead of user.",
+      "locations": [
+        {
+          "path": "packages/nuxt/src/core/utils/names.ts",
+          "start_line": 36,
+          "end_line": 48
+        }
+      ],
+      "source": "https://github.com/nuxt/nuxt/pull/36195"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

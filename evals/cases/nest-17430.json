@@ -1,0 +1,30 @@
+{
+  "id": "nest-17430",
+  "language": "typescript",
+  "owner": "nestjs",
+  "repo": "nest",
+  "number": 17430,
+  "merged": "2026-08-11T07:28:33Z",
+  "base_branch": "master",
+  "head_sha": "07410071df6951454e9385d035188178273868ed",
+  "merge_base_sha": "4e3b42d9280b50c928c85915686b43257703cd24",
+  "title": "fix(core): share existing singleton providers with lazily loaded modules",
+  "body": "Fixes #17428\r\n\r\n## PR Checklist\r\nPlease check if your PR fulfills the following requirements:\r\n\r\n- [x] The commit message follows our guidelines: https://github.com/nestjs/nest/blob/master/CONTRIBUTING.md\r\n- [x] Tests for the changes have been added (for bug fixes / features)\r\n- [ ] Docs have been added / updated (for bug fixes / features)\r\n\r\n\r\n## PR Type\r\nWhat kind of change does this PR introduce?\r\n\r\n- [x] Bugfix\r\n- [ ] Feature\r\n- [ ] Code style update (formatting, local variables)\r\n- [ ] Refactoring (no functional changes, no api changes)\r\n- [ ] Build related changes\r\n- [ ] CI related changes\r\n- [ ] Other... Please describe:\r\n\r\n## What is the current behavior?\r\n\r\nIssue Number: #17428\r\n\r\nWhen a module is lazily loaded via `LazyModuleLoader.load()` and it imports a module that is already initialized in the eager graph, the imported module's providers are constructed again instead of being reused. The lazy consumer receives a fresh instance while the root graph keeps the original. Every subsequent `load()` of the same module also re-runs the constructors, discarding the results — meaning any resource-holding provider (SDK client, DB connection, etc.) leaks on every call, since lazy modules never receive lifecycle hooks to clean them up.\r\n\r\n## What is the new behavior?\r\n\r\n- `NestContainer.addModule()` now correctly returns `{ inserted: false }` when the module is already registered in the container (previously it incorrectly returned `inserted: true` even for existing modules).\r\n- `DependenciesScanner.scanForModules()` now short-circuits during a lazy load when the module was already inserted (`lazy && !moduleInserted`), returning `[]` immediately instead of re-scanning and re-registering the module's provider subgraph. This prevents `InstanceLoader` from overwriting existing `InstanceWrapper` instances and re-running constructors.\r\n- Added regression tests in `lazy-module-loader.spec.ts` covering:\r\n  - Already-initialized eager singleton providers are correctly shared with lazily-loaded consumers (same instance reference).\r\n  - Repeated `load()` calls for the same module do not re-run constructors.\r\n  - `@Global()` module providers continue to resolve correctly without duplicate construction (existing correct behavior preserved).\r\n\r\n## Does this PR introduce a breaking change?\r\n- [ ] Yes\r\n- [x] No\r\n\r\n## Other information\r\n\r\nVerified locally with the reproduction script referenced in #17428 — all previously failing assertions (`shared=false`, unnecessary re-construction on cached reload) now pass as `shared=true` / zero additional constructions.\r\n\r\nRan the relevant test suite (`lazy-module-loader.spec.ts` and full `packages/core` injector specs) locally with no regressions.",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "The early return for lazy loading treats 'already registered' as 'already initialised'. Dynamic modules listed in imports are registered before they are scanned, so a lazily loaded module's dynamic imports are skipped and their providers are never created.",
+      "locations": [
+        {
+          "path": "packages/core/scanner.ts",
+          "start_line": 113,
+          "end_line": 119
+        }
+      ],
+      "source": "https://github.com/nestjs/nest/pull/17464"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

@@ -1,0 +1,18 @@
+{
+  "id": "xarray-11532",
+  "language": "python",
+  "owner": "pydata",
+  "repo": "xarray",
+  "number": 11532,
+  "merged": "2026-08-19T20:09:59Z",
+  "base_branch": "main",
+  "head_sha": "675743e573ce5793bde302993beb611ecf58f7b0",
+  "merge_base_sha": "ca4963c56c17bd44b1de6452b4fdcf423d04fc3a",
+  "title": "Fix alignment and copy of transposed CoordinateTransformIndex-backed arrays",
+  "body": "### Description\r\n\r\nFixes two bugs affecting `CoordinateTransformIndex`-backed coordinates after `.transpose()`:\r\n\r\n- `Aligner.align_indexes` (`xarray/structure/alignment.py`) grouped indexes for comparison by `(coordinate name, dims order)` before ever calling `Index.equals()`. Two objects sharing an equal multi-dimensional index but differing only in the dims order of their coordinate variables (e.g. one was transposed) landed in different groups and raised a spurious `AlignmentError: conflicting indexes`, even though the indexes were genuinely equal. Now defers to `Index.equals()` (via `indexes_all_equal`, with its existing `NotImplementedError` fallback to variable comparison) before treating a coordinate-name collision across groups as a real conflict.\r\n- `CoordinateTransformIndex.create_variables()` (`xarray/core/indexes.py`) always rebuilt coordinate variables with `Variable(self.transform.dims, ...)` (the transform's *original* dims order) discarding any prior `.transpose()`. Since `Variable.transpose()` never mutates the underlying transform, this silently reverted the transpose on `.copy()`, `copy.deepcopy()`, and the `join=\"exact\"` fast path in `xr.align()`, leaving the array's data and coordinate dims orders inconsistent. Now preserves the incoming variable's dims order when it's a permutation of the transform's own.\r\n\r\n### Checklist\r\n\r\n<!-- Feel free to remove check-list items aren't relevant to your change -->\r\n\r\n- [x] Closes #11530\r\n- [x] Closes #11531\r\n- [x] Tests added\r\n- [x] User visible changes (including notable bug fixes) are documented in `whats-new.rst`\r\n- [ ] New functions/methods are listed in `api.rst`\r\n\r\n### AI Disclosure\r\n\r\n<!--- Please review our AI & contribution guidelines: https://docs.xarray.dev/en/stable/contribute/ai-policy.html. Remove this section if your PR does not contain AI-generated content. --->\r\n\r\n- [x] This PR contains AI-generated content.\r\n  - [x] I have tested any AI-generated content in my PR.\r\n  - [x] I take responsibility for any AI-generated content in my PR.\r\n    <!--- If you used AI to generate code, please specify the tool used and the prompt below. --->\r\n    Tools: {e.g., Claude, Codex, GitHub Copilot, ChatGPT, etc.}\r\n",
+  "why": "Believed sound: in the four months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

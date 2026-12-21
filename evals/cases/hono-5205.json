@@ -1,0 +1,30 @@
+{
+  "id": "hono-5205",
+  "language": "typescript",
+  "owner": "honojs",
+  "repo": "hono",
+  "number": 5205,
+  "merged": "2026-08-10T01:20:30Z",
+  "base_branch": "main",
+  "head_sha": "15eb50bf39e4e93ae13514f735353140f257f911",
+  "merge_base_sha": "cf785287b5ab41496a333c9c4b53b0f98ac731b9",
+  "title": "fix(etag): stabilize digest across stream chunks",
+  "body": "### The author should do the following, if applicable\r\n\r\n- [x] Add tests\r\n- [x] Run tests\r\n- [x] `bun run format:fix && bun run lint:fix` to format the code\r\n",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "The start of a pending chunk is kept with `value.subarray()`, which shares the producer's memory. A stream that reuses one buffer overwrites those bytes before they are hashed, so different bodies can get a wrong or equal ETag.",
+      "locations": [
+        {
+          "path": "src/middleware/etag/digest.ts",
+          "start_line": 53,
+          "end_line": 54
+        }
+      ],
+      "source": "https://github.com/honojs/hono/pull/5239"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

@@ -1,0 +1,30 @@
+{
+  "id": "celery-10756",
+  "language": "python",
+  "owner": "celery",
+  "repo": "celery",
+  "number": 10756,
+  "merged": "2026-10-03T10:48:35Z",
+  "base_branch": "main",
+  "head_sha": "b8e79b4d4451db95ff30e9f7f0c3c8b33be6c708",
+  "merge_base_sha": "e0dfab2d06b5c0b42d2df049f1f1106cc76fba5a",
+  "title": " Fix(utils): don't cut regen iteration short when consumed elsewhere mid-loop",
+  "body": "Fixes #10755\r\n\r\n`_regen.__iter__` delegated to a shared look-ahead generator that stops as soon\r\nas the regen's `__done` flag is set. If anything else exhausts the underlying\r\niterator during an in-progress loop — `len()`, negative indexing, or a nested\r\nloop over the same regen — the outer loop ends early, silently dropping items.\r\nThis affects e.g. iterating `group.tasks` while calling `len(group.tasks)`.\r\n\r\n`__iter__` now tracks its own index into the concretised items and only pulls\r\nfrom the underlying iterator when it has caught up, keeping the existing\r\nsingle-item look-ahead and deferred-exception behaviour.\r\n\r\nAdded regression tests for len(), getitem and nested iteration during a loop.\r\n\r\n`__iter__` only looks ahead once it pulls from the underlying iterator itself;\r\nalready-concretised items are yielded without looking ahead, as before. This\r\nkeeps generator chord headers lazy (#3021, `test_chord::test_generator`).\r\nAdded a unit test for that.\r\n\r\n\r\n",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`_regen.__iter__` takes its source iterator once, at the start. If `map()` is called while a loop is still going through cached items, the source is replaced but the loop keeps pulling from the old one, so later items skip the mapped function and some group tasks stay unstamped.",
+      "locations": [
+        {
+          "path": "celery/utils/functional.py",
+          "start_line": 247,
+          "end_line": 262
+        }
+      ],
+      "source": "https://github.com/celery/celery/pull/10823"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

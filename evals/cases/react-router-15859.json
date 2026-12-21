@@ -1,0 +1,35 @@
+{
+  "id": "react-router-15859",
+  "language": "typescript",
+  "owner": "remix-run",
+  "repo": "react-router",
+  "number": 15859,
+  "merged": "2026-12-03T19:56:06Z",
+  "base_branch": "main",
+  "head_sha": "94205868c0528862b8148240aaad91a37bdb0544",
+  "merge_base_sha": "570699ee01777de7ebc62f9b138f276a712df47e",
+  "title": "fix(dev): reload edited .env values on dev server restart",
+  "body": "Fixes #15858 \n\nloadDotenv writes the values from .env into process.env. Vite's loadEnv gives existing process.env values priority over .env files. So when Vite restarts the dev server in the same process after a .env edit, the old values win and the edit is ignored until a full restart.\n\nThis PR tracks the values loadDotenv injected and removes them before loading again. As a result:\n- edited .env values are picked up on restart, and removed keys disappear\n- real environment variables (from the shell or CI) still take priority over .env, as before\n- values that something else changed in process.env since they were injected are left alone",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`loadDotenv` now deletes the values it set earlier before it loads again. Prerendering starts a Vite preview server in the same process, and that defaults to production mode, so in a build with another mode such as staging the `.env.staging` values are replaced by the `.env.production` ones.",
+      "locations": [
+        {
+          "path": "packages/react-router-dev/vite/load-dotenv.ts",
+          "start_line": 25,
+          "end_line": 52
+        },
+        {
+          "path": "packages/react-router-dev/vite/plugins/prerender.ts",
+          "start_line": 544,
+          "end_line": 552
+        }
+      ],
+      "source": "https://github.com/remix-run/react-router/pull/15869"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

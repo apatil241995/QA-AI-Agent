@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from app import services
-from app.api.deps import PublisherDep, SessionDep, WorkerDep
+from app.api.deps import NotWhileLabelling, PublisherDep, SessionDep, WorkerDep
 from app.auth import COOKIE, SESSION_SECONDS, FormDep, LoginDep, Session
 from app.github.markdown import build_post
 from app.github.publisher import PublishError, check_ready, check_size
@@ -61,7 +61,12 @@ templates.env.globals |= {
 
 
 def _page(request: Request, session: Session, name: str, **context: object) -> HTMLResponse:
-    values = {"session": session, "flash": session.take_flash(), **context}
+    values = {
+        "session": session,
+        "flash": session.take_flash(),
+        "labelling": request.app.state.labelling,
+        **context,
+    }
     return templates.TemplateResponse(request, name, values)
 
 
@@ -132,7 +137,7 @@ async def review_list(
     )
 
 
-@router.post("/reviews")
+@router.post("/reviews", dependencies=[NotWhileLabelling])
 async def submit(
     login: FormDep, db: SessionDep, worker: WorkerDep, pr_url: Annotated[str, Form()] = ""
 ) -> Response:
@@ -231,7 +236,7 @@ async def _apply(
     return back
 
 
-@router.get("/reviews/{review_id}/publish")
+@router.get("/reviews/{review_id}/publish", dependencies=[NotWhileLabelling])
 async def publish_page(
     request: Request, review_id: int, login: LoginDep, db: SessionDep
 ) -> Response:
@@ -250,7 +255,7 @@ async def publish_page(
     return _page(request, login, "publish.html", review=review, post=post)
 
 
-@router.post("/reviews/{review_id}/publish")
+@router.post("/reviews/{review_id}/publish", dependencies=[NotWhileLabelling])
 async def publish(review_id: int, login: FormDep, publisher: PublisherDep) -> Response:
     try:
         await publisher.publish(review_id)

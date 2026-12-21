@@ -36,7 +36,7 @@ class Worker:
         while True:
             self._wake.clear()
             try:
-                review_id = await self._claim()
+                review_id = await self.claim()
                 if review_id is not None:
                     await self._orchestrator.run(review_id)
                     continue
@@ -69,7 +69,8 @@ class Worker:
                 update(Review).where(interrupted).values(status=ReviewStatus.QUEUED, stage=None)
             )
 
-    async def _claim(self) -> int | None:
+    async def claim(self) -> int | None:
+        """Take the oldest queued review and mark it as running."""
         oldest = (
             select(Review.id)
             .where(Review.status == ReviewStatus.QUEUED)

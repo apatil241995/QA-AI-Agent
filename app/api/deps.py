@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.github.publisher import Publisher
@@ -24,3 +24,15 @@ def _publisher(request: Request) -> Publisher:
 SessionDep = Annotated[AsyncSession, Depends(_session)]
 WorkerDep = Annotated[Worker, Depends(_worker)]
 PublisherDep = Annotated[Publisher, Depends(_publisher)]
+
+
+def _not_while_labelling(request: Request) -> None:
+    if request.app.state.labelling:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This is an evaluation run. Reviews cannot be started or posted from here.",
+        )
+
+
+# For every route that can spend money or post to GitHub.
+NotWhileLabelling = Depends(_not_while_labelling)

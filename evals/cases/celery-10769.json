@@ -1,0 +1,30 @@
+{
+  "id": "celery-10769",
+  "language": "python",
+  "owner": "celery",
+  "repo": "celery",
+  "number": 10769,
+  "merged": "2026-10-06T06:44:47Z",
+  "base_branch": "main",
+  "head_sha": "8518dfcbd2a333e3ffdd0b82e07ae12ff327e39c",
+  "merge_base_sha": "5465f66c9101ac2994f332a2ccaa440c27221d8c",
+  "title": "Fix countdown, expiration, and Beat intervals across DST transitions",
+  "body": "## Description\r\n\r\nThis fixes relative ETA and expiration calculations across DST transitions in task protocols 1 and 2. In `America/New_York`, adding 90 minutes to `01:30 -05:00` during spring-forward previously produced `03:00 -04:00` (equivalent to `02:00 -05:00`), only 30 elapsed minutes later. It now correctly produces `04:00 -04:00`.\r\n\r\nIt also fixes Beat interval calculations during fall-back. In `Europe/Paris`, going from `02:59:55 +02:00 to 02:00:05 +01:00` takes 10 elapsed seconds, but Beat previously calculated another hour remaining for a 10-second interval. It now correctly marks the task as due.\r\n\r\nFixes #6438.",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`remaining()` now adds elapsed seconds to the start and only then rounds for `relative=True`. Across a DST change the elapsed-time end lands on a different wall-clock day or hour than intended, so rounding to the day gives the wrong end and Beat runs a daily relative schedule at the wrong time.",
+      "locations": [
+        {
+          "path": "celery/utils/time.py",
+          "start_line": 239,
+          "end_line": 244
+        }
+      ],
+      "source": "https://github.com/celery/celery/pull/10818"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

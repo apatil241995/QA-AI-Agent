@@ -45,7 +45,7 @@
     {% else %}<strong>{{ counts.pending }}</strong> to decide, <strong>{{ counts.approved }}</strong> approved, <strong>{{ counts.rejected }}</strong> rejected{% endif %}
   </p>
   {% if not locked %}
-    {% if not_ready %}<p class="hint">{{ not_ready }}{% if counts.pending %} A review can only be posted once.{% endif %}</p>
+    {% if labelling %}{% elif not_ready %}<p class="hint">{{ not_ready }}{% if counts.pending %} A review can only be posted once.{% endif %}</p>
     {% else %}<a class="button primary" href="/reviews/{{ review.id }}/publish">Preview and post</a>{% endif %}
   {% endif %}
 </section>
@@ -141,10 +141,12 @@
 
 {% if not active %}
 <section class="after">
+  {% if not labelling %}
   <form method="post" action="/reviews">
     {% include "_csrf.html" %}<input type="hidden" name="pr_url" value="{{ review.pr_url }}">
     <button>Review this PR again</button>
   </form>
+  {% endif %}
   {% if coverage %}
   <details>
     <summary>What was checked</summary>

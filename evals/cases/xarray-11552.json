@@ -1,0 +1,18 @@
+{
+  "id": "xarray-11552",
+  "language": "python",
+  "owner": "pydata",
+  "repo": "xarray",
+  "number": 11552,
+  "merged": "2026-09-09T16:26:08Z",
+  "base_branch": "main",
+  "head_sha": "2549e8c57510c3849b7027e963148e0837e5d0ff",
+  "merge_base_sha": "8f212148ab47e647f8cf52c7d9749da9789e0b19",
+  "title": "ENH: Support DataTree in apply_ufunc",
+  "body": "Closes #9789\n\n## Problem\n\n`apply_ufunc` currently treats `DataTree` as a dict-like object. Unary calls silently return only the root `Dataset`, while core-dimension and multi-tree calls can fail when child nodes reach the variable dispatch path.\n\n## Solution\n\n- Dispatch `DataTree` inputs before the dict-like `Dataset` path.\n- Reuse `map_over_datasets` to apply the existing `apply_ufunc` machinery at corresponding nodes, preserving tree structure, names, inherited coordinates, scalar arguments, kwargs, core dimensions, and tuple outputs.\n- Enable the public `xarray.ufuncs` wrappers to operate over complete trees.\n- Add regressions for identity, inherited coordinates, core dimensions plus kwargs/scalars, two isomorphic trees, non-isomorphic errors, multiple outputs, and the ufunc wrapper.\n\n## Tests\n\n- `python -m pytest -o addopts='' --basetemp D:/CodexCaches/pytest-xarray-9789-full xarray/tests/test_computation.py xarray/tests/test_ufuncs.py xarray/tests/test_datatree_mapping.py -q` (323 passed, 131 skipped, 1 xfailed, 2 xpassed)\n- `ruff check xarray/computation/apply_ufunc.py xarray/ufuncs.py xarray/tests/test_computation.py xarray/tests/test_ufuncs.py`\n- `ruff format --check xarray/computation/apply_ufunc.py xarray/ufuncs.py xarray/tests/test_computation.py xarray/tests/test_ufuncs.py`\n- `git diff --check`",
+  "why": "Believed sound: in the three months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

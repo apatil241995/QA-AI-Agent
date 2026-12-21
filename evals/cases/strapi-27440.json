@@ -1,0 +1,30 @@
+{
+  "id": "strapi-27440",
+  "language": "typescript",
+  "owner": "strapi",
+  "repo": "strapi",
+  "number": 27440,
+  "merged": "2026-08-26T12:07:59Z",
+  "base_branch": "develop",
+  "head_sha": "21ab08469b9a9429fa6695fcd0656d9d0f0eaf68",
+  "merge_base_sha": "747ea0a443e0f7ea2a53c9d1717642daac8cdf2c",
+  "title": "Preserve special characters in filter and search values",
+  "body": "### What does it do?\r\n\r\nThis PR fixes three closely related bugs, each originating from encoded/decoded characters in the URI.\r\n\r\n#### 1. `useEffect` hop when loading a page with encoded filters\r\n\r\n- I navigate to any Collection Type list view\r\n- I add a filter on any free text field, like `field is \"100%\"`\r\n- I acknowledge that the URI shows `…&filters[$and][…][field][$eq]=100%25`\r\n- I refresh the page\r\n\r\n**Expected behavior:** the filter still holds the value `\"100%25\"`\r\n\r\n**Actual behavior:** the filter changed its value to `\"100%\"`, meaning that an additional refresh breaks the page\r\n\r\n> [!NOTE]\r\n> This also applies to the search bar.\r\n\r\n#### 2. The _Edit Popover_ throws an error when trying to edit a filter\r\n\r\n- I navigate to any Collection Type list view\r\n- I open the dev console\r\n- I add a filter on any free text field, like `field is \"100%\"`\r\n- I click on the filter to edit it\r\n\r\n**Expected behavior:** the popover opens correctly, no error is printed in the dev console\r\n\r\n**Actual behavior:** I see an error in the dev console and it prevents me from opening the popover\r\n\r\n#### 3. Filters get decoded in the URI when adding a new one\r\n\r\n- I navigate to any Collection Type list view\r\n- I add a filter on any free text field, like `field is \"100%\"`\r\n- I acknowledge that the URI shows `…&filters[$and][…][field][$eq]=100%25`\r\n- I add another filter (any type)\r\n\r\n**Expected behavior:** the new filter is added without mutating any other\r\n\r\n**Actual behavior:** the older filter's value is changed to `\"100%\"`\r\n\r\n### Implementation details\r\n\r\nThe proposed fix is a little bit more complex than what it could be because I refrained from updating the `useQueryParams` hook; I felt like changing the default behavior there (of centralizing encoding and decoding) could lead to breaking changes. Please let me know what you think about that.\r\n\r\n### Related issue(s)/PR(s)\r\n\r\n- Fixes https://github.com/strapi/strapi/issues/27220\r\n- Ticket: [EE-112](https://linear.app/strapi/issue/EE-112/filters-unguarded-decodeuricomponent-crashes-the-page-when-editing-a)",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "Without the encoding step, a boolean filter value stays the boolean false instead of becoming the string 'false'. The check `if (!value) return` then drops it, so filtering a boolean field by false does nothing.",
+      "locations": [
+        {
+          "path": "packages/core/admin/admin/src/components/Filters.tsx",
+          "start_line": 189,
+          "end_line": 194
+        }
+      ],
+      "source": "https://github.com/strapi/strapi/pull/27938"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

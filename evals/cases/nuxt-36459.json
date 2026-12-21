@@ -1,0 +1,30 @@
+{
+  "id": "nuxt-36459",
+  "language": "typescript",
+  "owner": "nuxt",
+  "repo": "nuxt",
+  "number": 36459,
+  "merged": "2026-10-05T14:28:02Z",
+  "base_branch": "main",
+  "head_sha": "8b41ef408befeec3fc15c39ee2754a9cd4e6807f",
+  "merge_base_sha": "e7973c0fa26c31a91e40ec0421a884f889fcb27c",
+  "title": "fix(nuxt): resolve anchor hrefs through the router",
+  "body": "### 🔗 Linked issue\r\n\r\n<!-- Please ensure there is an open issue and mention its number. For example, \"resolves #123\" -->\r\n\r\n### 📚 Description\r\n\r\nthis is a bunch of changes that aligns the universal router (when there is no `pages/` directory) and vue-router\r\n\r\nit also fixes a couple of issues with the router, and speeds up the common case of rendering non-absolute links (absolute links are slightly more costly)",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`isRootedPath` only looks at the raw second character. URL parsers drop tabs and newlines, so a value like `'/<tab>/example.com'` points to another host but is treated as a path on this site, which also skips the checks for absolute and script URLs.",
+      "locations": [
+        {
+          "path": "packages/nuxt/src/app/utils.ts",
+          "start_line": 16,
+          "end_line": 24
+        }
+      ],
+      "source": "https://github.com/nuxt/nuxt/pull/36617"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

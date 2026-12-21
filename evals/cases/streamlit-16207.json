@@ -1,0 +1,30 @@
+{
+  "id": "streamlit-16207",
+  "language": "python",
+  "owner": "streamlit",
+  "repo": "streamlit",
+  "number": 16207,
+  "merged": "2026-07-29T09:15:23Z",
+  "base_branch": "develop",
+  "head_sha": "79aa87491a83243a47941f335ac39834711f4438",
+  "merge_base_sha": "660a55ecf0c911d3627a751cf1b5b049a147f683",
+  "title": "[fix] Enforce upload size limit while streaming body",
+  "body": "## Describe your changes\n\nHardens the file-upload endpoint (`_upload_put`) against a single-request memory/disk exhaustion vector (SNOW-3688979).\n\n- Enforce `server.maxUploadSize` **while streaming** the request body via a `limited_receive` ASGI wrapper, so a chunked `PUT` (which has no `Content-Length` and thus bypasses the existing pre-flight header gate) can no longer be fully buffered into RAM/disk before the size check runs. The raw body is capped at `maxUploadSize` + a small multipart-framing margin, then the exact per-file limit is still enforced after parsing.\n- The pre-existing `Content-Length` fast-fail and the exact post-parse size check are retained; behavior for legitimate uploads is unchanged.\n\n## GitHub Issue Link (if applicable)\n\n- N/A (internal report SNOW-3688979)\n\n## Testing Plan\n\n- [x] Unit Tests (JS and/or Python)\n\n`lib/tests/streamlit/web/server/starlette/starlette_routes_test.py`:\n- `test_upload_put_chunked_body_capped_before_full_read` — regression: a chunked body is aborted mid-stream before full buffering.\n- `test_upload_put_oversized_content_length_returns_413` / `test_upload_put_oversized_body_returns_413` — oversized rejected via header gate and post-parse check.\n- `test_upload_put_max_size_file_succeeds` — a file at exactly `maxUploadSize` still succeeds (framing margin does not reject legitimate uploads).\n- `test_upload_put_stores_file_and_returns_204` — happy-path upload is stored.\n\nMade with [Cursor](https://cursor.com)",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`limited_receive` reads from the raw `request.receive()` channel. If a middleware has already read and cached the body on the same request, nothing more arrives on that channel, so the upload waits forever.",
+      "locations": [
+        {
+          "path": "lib/streamlit/web/server/starlette/starlette_routes.py",
+          "start_line": 742,
+          "end_line": 768
+        }
+      ],
+      "source": "https://github.com/streamlit/streamlit/pull/16709"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

@@ -2,7 +2,7 @@ import contextlib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import httpx2
 from githubkit import GitHub
@@ -46,6 +46,16 @@ class PullRequest:
     base_branch: str
     head_sha: str
     merge_base_sha: str
+    private: bool = False
+    merged_at: str | None = None
+
+
+class PullSource(Protocol):
+    """Where a review gets its pull request from."""
+
+    token: str | None
+
+    async def get_pull_request(self, ref: PullRequestRef) -> PullRequest: ...
 
 
 class PostUnconfirmed(GitHubError):
@@ -89,6 +99,8 @@ class GitHubClient:
             base_branch=pull["base"]["ref"],
             head_sha=head_sha,
             merge_base_sha=merge_base_sha,
+            private=bool(pull["base"].get("repo", {}).get("private")),
+            merged_at=pull.get("merged_at"),
         )
 
     async def get_head_sha(self, ref: PullRequestRef) -> str:

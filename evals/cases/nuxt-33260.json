@@ -1,0 +1,18 @@
+{
+  "id": "nuxt-33260",
+  "language": "typescript",
+  "owner": "nuxt",
+  "repo": "nuxt",
+  "number": 33260,
+  "merged": "2026-07-15T10:41:50Z",
+  "base_branch": "main",
+  "head_sha": "b70142aba5055388c0e10d23421c2e2cfe34730e",
+  "merge_base_sha": "2f9ee7b5e79e9e53ce3b98595393d639c42420fd",
+  "title": "feat(nuxt): add `enabled` option to AsyncData",
+  "body": "### 🔗 Linked issue\r\n\r\n<!-- Please ensure there is an open issue and mention its number. For example, \"resolves #123\" -->\r\n[#29788](https://github.com/nuxt/nuxt/issues/29788)\r\n### 📚 Description\r\nTo solve #29788 , thus the real fetch of `useFetch` is delegated to `AsyncData`, there should be a way to control `AsyncData`:\r\n\r\n1. Do not `execute` if it's not 'ready'\r\n2. Auto re-execute until it is 'ready'\r\n\r\n### How\r\n\r\n1. Add `ready` option to `useAsyncData.options`\r\n2. subscrib `ready` in `asyncData`, stored as `asyncData._ready`\r\n3. When `asyncData.execute` is invoked, check `_ready`\r\n    - if **not ready**, create a `watchOnce` to execute until **ready**\r\n    - store the watch handler at `asyncData._waitingReadyHandler` to prevent multiple watcher\r\n    - if it's a `refresh:manual` call, do execute anyway\r\n4. Clean up the watch handler at `_off` and `refresh:manual`\r\n\r\n### Road Map\r\n\r\n- [x] Implement `AsyncData.ready`\r\n- [x] Write unit tests for `AsyncData.ready`\r\n- [ ] Implement for `useFetch.options.ready`\r\n- [ ] Write unit tests for `useFetch.options.ready`\r\n\r\n<!-- Describe your changes in detail. Why is this change required? What problem does it solve? -->\r\n\r\n<!-- If you used AI tools to help with this contribution, please ensure the PR description and code reflect your own understanding.\r\n     Write in your own voice rather than copying AI-generated text. -->\r\n\r\n<!----------------------------------------------------------------------\r\nBefore creating the pull request, please make sure you do the following:\r\n\r\n- Check that there isn't already a PR that solves the problem the same way. If you find a duplicate, please help us reviewing it.\r\n- Read the contribution docs at https://nuxt.com/docs/community/contribution\r\n- Ensure that PR title follows conventional commits (https://www.conventionalcommits.org)\r\n- Update the corresponding documentation if needed.\r\n- Include relevant tests that fail without this PR but pass with it.\r\n\r\nThank you for contributing to Nuxt!\r\n----------------------------------------------------------------------->\r\n",
+  "why": "Believed sound: in the five months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

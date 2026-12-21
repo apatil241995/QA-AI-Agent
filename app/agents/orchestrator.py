@@ -14,11 +14,18 @@ from app.config import Settings
 from app.context.builder import ReviewContext, build_context
 from app.context.workspace import Workspace, WorkspaceError
 from app.db import SessionFactory
-from app.github.client import GitHubClient, GitHubError, PullRequestRef
+from app.github.client import GitHubError, PullRequestRef, PullSource
 from app.models import AgentRun, Finding, Review, utcnow
 from app.schemas import ReviewOutput, ReviewStatus, RunStatus
 
 logger = logging.getLogger(__name__)
+
+
+def connect_claude(settings: Settings) -> AsyncAnthropic:
+    """Raises CredentialsError if a sign-in exists but cannot be used."""
+    key = settings.anthropic_api_key
+    # A review is many calls in a row, so a short overload should not throw it away.
+    return AsyncAnthropic(api_key=key.get_secret_value() if key else None, max_retries=5)
 
 
 class Orchestrator:
@@ -26,7 +33,7 @@ class Orchestrator:
         self,
         settings: Settings,
         sessions: SessionFactory,
-        github: GitHubClient,
+        github: PullSource,
         connect_claude: Callable[[], AsyncAnthropic],
     ) -> None:
         self._settings = settings

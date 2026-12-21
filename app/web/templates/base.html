@@ -17,6 +17,7 @@
     {% endif %}
   </header>
   <main>
+    {% if labelling %}<p class="notice info">Evaluation run “{{ labelling }}”. Approve the findings that are real problems worth raising, and reject the others. Nothing is posted from here.</p>{% endif %}
     {% if flash %}<p class="notice {{ flash[0] }}" role="status">{{ flash[1] }}</p>{% endif %}
     {% block main %}{% endblock %}
   </main>

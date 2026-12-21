@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>Reviews</h1>
+{% if not labelling %}
 <form class="submit" method="post" action="/reviews">
   {% include "_csrf.html" %}
   <label for="pr_url">Pull request URL</label>
@@ -9,6 +10,7 @@
     <button class="primary">Review</button>
   </div>
 </form>
+{% endif %}
 {% if reviews %}
 <ul class="reviews">
   {% for review in reviews %}
@@ -25,6 +27,7 @@
       {% elif review.status in ("queued", "running") %}<span class="badge">{{ review.stage or "Queued" }}</span>
       {% elif review.status == "failed" %}<span class="badge bad">Failed</span>
       {% elif count.pending %}<span class="badge todo">{{ count.pending }} to decide</span>
+      {% elif labelling and count %}<span class="badge good">Judged</span>
       {% elif count.approved %}<span class="badge todo">Ready to post</span>
       {% else %}<span class="badge">{{ "All rejected" if count else "No findings" }}</span>{% endif %}
       {% if review.status == "partial" %}<span class="badge warn">Partial</span>{% endif %}

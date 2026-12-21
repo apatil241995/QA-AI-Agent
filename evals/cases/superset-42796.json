@@ -1,0 +1,35 @@
+{
+  "id": "superset-42796",
+  "language": "python",
+  "owner": "apache",
+  "repo": "superset",
+  "number": 42796,
+  "merged": "2026-08-10T15:45:21Z",
+  "base_branch": "master",
+  "head_sha": "c223bf86d624c5a3bac9e4621d00078a69d19402",
+  "merge_base_sha": "9e2cb69a39485a08436949b5c592e42e79cc50a7",
+  "title": "fix(embedded): redact database errors in API responses to guest users",
+  "body": "### SUMMARY\n\nErrors raised while running a query are relayed to the client verbatim so chart authors can fix them. For an embedded (guest token) viewer that detail is both unusable and sensitive: engine errors routinely quote catalog, schema, table and column names of the underlying warehouse, and a viewer of an embedded dashboard has no way to act on them.\n\nFor a guest-token principal only, the error message is replaced with a generic `An error occurred while fetching the data.`, `error_type` is normalized to `GENERIC_BACKEND_ERROR`, and `extra` (engine name, and for some types the offending SQL) is dropped. The full error is still logged server-side.\n\nAn allowlist keeps errors Superset authors itself verbatim, since those describe an access decision or a client-side condition rather than echoing the database: security/access denials, OAuth2 redirects, timeouts, payload validation, frontend errors. Every response to a non-guest principal is unchanged.\n\nNew `superset/utils/error_sanitization.py`, applied at the four points where an error reaches a client:\n\n- `json_error_response` — the funnel for the app-level error handlers and `handle_api_exception`\n- chart data `400`/`422` responses (`ChartDataQueryFailedError` carried the raw engine text as its message)\n- the per-query `error` / `stacktrace` fields in a `200` chart data payload — next to the existing guest strip of `query`\n- async (`GLOBAL_ASYNC_QUERIES`) job errors; guest detection works in the worker because the job restores the guest user from its `guest_token`\n\nDesign notes: this is an allowlist rather than a denylist, so a newly added error type is redacted by default rather than leaking until someone remembers to list it. Bare-string errors are left alone at `401/403/404/429`, which report an authorization or routing decision rather than a query failure.\n\n### BEFORE/AFTER SCREENSHOTS OR ANIMATED GIF\n\nN/A — no UI change. The response body for a guest changes:\n\n```\n# before\n400 {\"message\": \"Error: no such table: table_that_does_not_exist\"}\n# after\n400 {\"message\": \"An error occurred while fetching the data.\"}\n```\n\n### TESTING INSTRUCTIONS\n\n`pytest tests/unit_tests/utils/test_error_sanitization.py tests/unit_tests/charts/test_chart_data_api.py tests/unit_tests/views/test_error_handling.py tests/unit_tests/tasks/test_async_queries.py`\n\n`test_get_data_response_redacts_a_real_engine_error_for_guests` drives an actual failing query (a dataset pointing at a missing table) rather than a hand-written message, and asserts the object name still reaches an authorized user but not a guest.\n\nManually: enable `EMBEDDED_SUPERSET`, embed a dashboard whose chart points at a dropped/renamed table, and load it with a guest token — `POST /api/v1/chart/data` returns the generic message. Load the same chart as a logged-in user and the engine's error is unchanged.\n\n### ADDITIONAL INFORMATION\n\n- [ ] Has associated issue: No\n- [x] Required feature flags: `EMBEDDED_SUPERSET` — the redaction only applies to guest-token principals, which only exist when embedding is enabled\n- [ ] Changes UI: No — backend only. An embedded viewer sees a different error string; no component changes.\n- [ ] Includes DB Migration: No\n- [ ] Introduces new feature or API: No — behavior change on existing endpoints, noted in `UPDATING.md`\n- [ ] Removes existing feature or API: No\n",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`json_error_response` now looks up the current user for every error response. A user loader that raises when a request has no valid credentials makes the error handler itself fail, so the intended status, such as 401 or 404, is lost and the client gets a bare 500.",
+      "locations": [
+        {
+          "path": "superset/utils/error_sanitization.py",
+          "start_line": 78,
+          "end_line": 85
+        },
+        {
+          "path": "superset/views/error_handling.py",
+          "start_line": 84,
+          "end_line": 90
+        }
+      ],
+      "source": "https://github.com/apache/superset/pull/43834"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

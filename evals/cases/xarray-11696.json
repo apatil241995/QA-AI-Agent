@@ -1,0 +1,30 @@
+{
+  "id": "xarray-11696",
+  "language": "python",
+  "owner": "pydata",
+  "repo": "xarray",
+  "number": 11696,
+  "merged": "2026-10-11T18:31:40Z",
+  "base_branch": "main",
+  "head_sha": "5c3d68e388dae6d0fc0245e2c3de857e560e5c78",
+  "merge_base_sha": "368323201acc529917a69d2b33b20d7d493097ef",
+  "title": "Don't count the padding in the indices of rolling argmin/argmax",
+  "body": "Rolling `argmin`/`argmax` return the position within the padded window, so windows that extend beyond the array count the padding. This is most visible for `cumulative`, whose windows span the whole dimension: `da.cumulative(\"time\").argmax()` returned `[4, 4, 3, 4, 4]` instead of `[0, 1, 1, 3, 4]` for `[1, 2, 1.5, 3.5, 4]`.\n\n- The indices now start at the first value of the window within the array, which is consistent with the windows of `Rolling.__iter__`. Interior windows are unchanged, and `cumulative` returns absolute indices without needing a special case.\n- Fixed in `DataArrayRolling._array_reduce`, so it applies to the numpy, bottleneck and dask paths, and to `Dataset`.\n- The window-local indices go back to #8552 (GH #8541), which made the bottleneck path consistent with the padded numpy path; padding at the edges wasn't considered there.\n\nSupersedes #11412.\n\n- [x] Closes #11336\n- [x] Tests added\n- [x] User visible changes (including notable bug fixes) are documented in `whats-new.rst`\n\n### AI Disclosure\n\n- [x] This PR contains AI-generated content.\n  - [x] I have tested any AI-generated content in my PR.\n  - [x] I take responsibility for any AI-generated content in my PR.\n    Tools: Claude Code\n\n[This is Claude Code on behalf of Michael Niklas]\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "Rolling and cumulative argmin/argmax return negative indices at the array edges when a real value equals the padding value (inf, True or the largest integer). The reduction then picks a padded position, and subtracting the pad count gives an index below zero.",
+      "locations": [
+        {
+          "path": "xarray/computation/rolling.py",
+          "start_line": 783,
+          "end_line": 790
+        }
+      ],
+      "source": "https://github.com/pydata/xarray/pull/11900"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

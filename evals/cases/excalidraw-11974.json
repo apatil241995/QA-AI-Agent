@@ -1,0 +1,35 @@
+{
+  "id": "excalidraw-11974",
+  "language": "typescript",
+  "owner": "excalidraw",
+  "repo": "excalidraw",
+  "number": 11974,
+  "merged": "2026-08-26T13:33:05Z",
+  "base_branch": "master",
+  "head_sha": "20f0b88ecf82ec4307ee014587f3ab07c6b6cc86",
+  "merge_base_sha": "4a6f4e7a32ce3d3360d4d209d14105acc144d8c7",
+  "title": "feat(packages/excalidraw): support rendering into another document",
+  "body": "## Summary\n\n- add an optional, stable `ownerDocument` prop to the Excalidraw component\n- route editor-owned listeners, DOM creation, fonts, text editing, and window APIs through that document and its `defaultView`\n- make shared DOM guards work with elements from another browsing context\n- preserve the existing global-document behavior when the prop is omitted\n\n## Motivation\n\nHosts can render a fresh Excalidraw root into another document while sharing one evaluated React and Excalidraw runtime. Today, multi-window Electron apps and iframe-style integrations otherwise need to evaluate a separate package runtime in every window because pointer and keyboard listeners, DOM constructors, fonts, and WYSIWYG editing bind to the document where the package was evaluated.\n\nUsing an instance-scoped document avoids a mutable global context and supports multiple editors in different documents at the same time. In Obsidian this removes the need for a roughly 90 MB-class Excalidraw runtime per popout window and substantially simplifies window lifecycle ownership.\n\nThe intended model remains: create a new React root for the destination document; do not move an existing React tree across windows.\n\n## Compatibility and risk\n\n`ownerDocument` is optional and defaults to the current global `document`, so existing integrations retain their current path. The value is documented as stable for the mounted editor lifetime.\n\nThe changes are limited to APIs whose ownership must match the rendered editor: event registration and cleanup, DOM creation and selection, fonts, realm-specific constructors, observers, timers, and animation frames.\n\n## Validation\n\n- added a cross-document iframe test covering editor initialization plus pointer, keyboard, paste, window-message, and font listener ownership\n- added cross-realm DOM utility coverage\n- full test suite: 123 files, 1862 passed, 47 skipped, 1 todo\n- typecheck passed\n- targeted ESLint passed\n- `build:excalidraw` passed\n- manually validated a shared runtime with fresh editor roots in the main document and an Electron popout, including pointer drawing, text editing and fonts, undo, popovers, and Escape handling",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "`useOutsideClick` now returns early when the ref is empty. The dropdown content is mounted after the effect has run, and nothing runs the effect again, so the listeners are never added and clicking outside no longer closes the main menu or the More tools menu.",
+      "locations": [
+        {
+          "path": "packages/excalidraw/hooks/useOutsideClick.ts",
+          "start_line": 26,
+          "end_line": 31
+        },
+        {
+          "path": "packages/excalidraw/components/dropdownMenu/DropdownMenuContent.tsx",
+          "start_line": 41,
+          "end_line": 56
+        }
+      ],
+      "source": "https://github.com/excalidraw/excalidraw/pull/12053"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

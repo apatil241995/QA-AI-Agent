@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.agents.orchestrator import Orchestrator
+from app.agents.orchestrator import Orchestrator, connect_claude
 from app.api import findings, reviews
 from app.api.deps import SessionDep
 from app.auth import Auth, LoginRequired
@@ -34,7 +34,10 @@ def create_app(
     *,
     github: GitHubClient | None = None,
     anthropic: AsyncAnthropic | None = None,
+    labelling: str | None = None,
 ) -> FastAPI:
+    """With `labelling` set to the name of an evaluation run, findings can be judged and nothing
+    else: no review starts and nothing can be posted."""
     settings = settings or get_settings()
     generated = None if settings.app_password else secrets.token_urlsafe(16)
     password = generated or settings.app_password.get_secret_value()
@@ -42,32 +45,30 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         token = settings.github_token.get_secret_value() if settings.github_token else None
-        key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
-
-        def connect_claude() -> AsyncAnthropic:
-            return anthropic or (AsyncAnthropic(api_key=key) if key else AsyncAnthropic())
-
         engine = create_engine(settings.resolved_database_url)
         await migrate(engine)
         sessions = create_session_factory(engine)
         github_client = github or GitHubClient(token)
         publisher = Publisher(sessions, github_client)
         await publisher.recover()
-        orchestrator = Orchestrator(settings, sessions, github_client, connect_claude)
+        orchestrator = Orchestrator(
+            settings, sessions, github_client, lambda: anthropic or connect_claude(settings)
+        )
         worker = Worker(sessions, orchestrator)
         app.state.sessions = sessions
         app.state.worker = worker
         app.state.publisher = publisher
         if generated:
             logger.warning("APP_PASSWORD is not set. Password for this run: %s", generated)
-        task = asyncio.create_task(worker.run_forever())
+        task = None if labelling else asyncio.create_task(worker.run_forever())
         try:
             yield
         finally:
-            # A review in progress is picked up again at the next start.
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            if task:
+                # A review in progress is picked up again at the next start.
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             await engine.dispose()
 
     app = FastAPI(title="PR review agent", lifespan=lifespan)
@@ -75,6 +76,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(SecurityHeaders)
     app.state.auth = Auth(password)
+    app.state.labelling = labelling
     app.include_router(reviews.router)
     app.include_router(findings.router)
     app.include_router(web.router)

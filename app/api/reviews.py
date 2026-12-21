@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from app import services
-from app.api.deps import PublisherDep, SessionDep, WorkerDep
+from app.api.deps import NotWhileLabelling, PublisherDep, SessionDep, WorkerDep
 from app.auth import require_token
 from app.github.publisher import PublishError
 from app.models import Review
@@ -13,7 +13,7 @@ from app.schemas import CreateReviewRequest, PublishOut, ReviewOut, ReviewSummar
 router = APIRouter(prefix="/api/reviews", tags=["reviews"], dependencies=[Depends(require_token)])
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", status_code=status.HTTP_202_ACCEPTED, dependencies=[NotWhileLabelling])
 async def create_review(
     body: CreateReviewRequest, session: SessionDep, worker: WorkerDep, response: Response
 ) -> ReviewSummaryOut:
@@ -47,7 +47,7 @@ async def get_review(review_id: int, session: SessionDep) -> ReviewOut:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
 
-@router.post("/{review_id}/publish")
+@router.post("/{review_id}/publish", dependencies=[NotWhileLabelling])
 async def publish_review(review_id: int, publisher: PublisherDep) -> PublishOut:
     """Post the approved findings to the pull request. This works once and cannot be undone."""
     try:

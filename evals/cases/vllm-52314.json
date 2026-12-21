@@ -1,0 +1,30 @@
+{
+  "id": "vllm-52314",
+  "language": "python",
+  "owner": "vllm-project",
+  "repo": "vllm",
+  "number": 52314,
+  "merged": "2026-09-30T06:13:25Z",
+  "base_branch": "main",
+  "head_sha": "287fa57e52d2dbf3d25d826b4cc540d8e32b1bc3",
+  "merge_base_sha": "90e13fc757cffc11b55689d9cc33d844d9606516",
+  "title": "[Observability] log sub process killing in process manager force kill",
+  "body": "<!-- markdownlint-disable -->\r\nPLEASE FILL IN THE PR DESCRIPTION HERE ENSURING ALL CHECKLIST ITEMS (AT THE BOTTOM) HAVE BEEN CONSIDERED.\r\n\r\n## Purpose\r\nThis is a follow up of https://github.com/vllm-project/vllm/pull/52299.\r\n\r\nAdd sub process killing log in process manager force kill by `kill_process_tree`. For now, the kill process tree logic is not logged.\r\n\r\n## Test Plan\r\n1. setting `export VLLM_ENGINE_READY_TIMEOUT_S=120`\r\n2. run `vllm serve Qwen/Qwen3.6-27B --max-num-seqs 512 --renderer-num-workers 1 --tensor-parallel-size 2 --pipeline_parallel_size 2 --data-parallel-size 1`\r\n\r\n## Test Result\r\na detailed log will be recorded about sub process force kill.\r\n```\r\nRuntimeError: Frontend process failed during engine core initialization. See root cause above. Failed frontend proc(s): {'ApiServer_1': None}\r\nDEBUG 08-14 08:25:07 [v1/utils.py:605] [shutdown] Process manager: start process_count=2 timeout=5.0s names=ApiServer_0,ApiServer_1\r\nINFO 08-14 08:25:07 [v1/utils.py:615] [shutdown] Process manager: send sigterm to process ApiServer_0\r\nDEBUG 08-14 08:25:08 [v1/utils.py:647] [shutdown] Process manager: complete\r\nDEBUG 08-14 08:25:08 [v1/utils.py:605] [shutdown] Process manager: start process_count=1 timeout=5.0s names=EngineCore\r\nINFO 08-14 08:25:08 [v1/utils.py:615] [shutdown] Process manager: send sigterm to process EngineCore\r\n(EngineCore pid=2441) INFO 08-14 08:25:08 [v1/engine/core.py:1317] [shutdown] EngineCore: trigger received signal=SIGTERM\r\nWARNING 08-14 08:25:13 [v1/utils.py:635] [shutdown] Process manager: force killing remaining processes count=1\r\nWARNING 08-14 08:25:13 [v1/utils.py:640] [shutdown] Process manager: force killing remaining process EngineCore pid 2441\r\nWARNING 08-14 09:47:25 [utils/system_utils.py:274] [shutdown] force killing sub process VLLM::Worker_PP0_TP0 pid 6909\r\nWARNING 08-14 09:47:25 [utils/system_utils.py:274] [shutdown] force killing sub process VLLM::Worker_PP0_TP1 pid 6910\r\nWARNING 08-14 09:47:25 [utils/system_utils.py:274] [shutdown] force killing sub process VLLM::Worker_PP1_TP0 pid 6911\r\nWARNING 08-14 09:47:25 [utils/system_utils.py:274] [shutdown] force killing sub process VLLM::Worker_PP1_TP1 pid 6912\r\n```\r\n---\r\n<details>\r\n<summary> Essential Elements of an Effective PR Description Checklist </summary>\r\n\r\n- [ ] The purpose of the PR, such as \"Fix some issue (link existing issues this PR will resolve)\".\r\n- [ ] The test plan, such as providing test command.\r\n- [ ] The test results, such as pasting the results comparison before and after, or e2e results\r\n- [ ] (Optional) The necessary documentation update, such as updating `supported_models.md` and `examples` for a new model.\r\n</details>\r\n\r\n**BEFORE SUBMITTING, PLEASE READ <https://docs.vllm.ai/en/latest/contributing>** (anything written below this line will be removed by GitHub Actions)\r\n",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "The new log line calls `child.name()`, which raises `psutil.NoSuchProcess` if the child has exited since the list was made. Only `ProcessLookupError` is suppressed, so `kill_process_tree` stops there and leaves the remaining children and the target process running.",
+      "locations": [
+        {
+          "path": "vllm/utils/system_utils.py",
+          "start_line": 222,
+          "end_line": 229
+        }
+      ],
+      "source": "https://github.com/vllm-project/vllm/pull/59984"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

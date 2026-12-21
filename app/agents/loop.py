@@ -65,7 +65,7 @@ async def run_agent[T: BaseModel](
     effort: str,
     system: str,
     content: list[dict[str, Any]],
-    tools: ToolRunner,
+    tools: ToolRunner | None,
     output_type: type[T],
     limits: Limits,
     on_turn: Callable[[AgentResult[T]], Awaitable[None]] | None = None,
@@ -79,7 +79,7 @@ async def run_agent[T: BaseModel](
                 model=model,
                 effort=effort,
                 system=system,
-                tools=tools.definitions,
+                tools=tools.definitions if tools else [],
                 messages=result.messages,
                 output_type=output_type,
                 max_tokens=limits.max_output_tokens,
@@ -104,7 +104,7 @@ async def run_agent[T: BaseModel](
         match message.stop_reason:
             case "end_turn":
                 return _finish(result, message, output_type, limited=wrapping_up)
-            case "tool_use":
+            case "tool_use" if tools is not None:
                 if wrapping_up:
                     return _failed(result, "The agent kept calling tools after its limit.")
                 results = await _run_tools(tools, message)
@@ -147,8 +147,11 @@ async def _call(
             "format": {"type": "json_schema", "schema": transform_schema(output_type)},
         },
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        tools=tools,
-        tool_choice={"type": "auto" if allow_tools else "none"},
+        **(
+            {"tools": tools, "tool_choice": {"type": "auto" if allow_tools else "none"}}
+            if tools
+            else {}
+        ),
         messages=messages,
         # Moves forward with the conversation, so each turn re-reads the earlier ones cheaply.
         cache_control={"type": "ephemeral"},

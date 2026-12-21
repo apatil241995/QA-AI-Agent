@@ -1,0 +1,18 @@
+{
+  "id": "nest-17162",
+  "language": "typescript",
+  "owner": "nestjs",
+  "repo": "nest",
+  "number": 17162,
+  "merged": "2026-08-14T10:08:34Z",
+  "base_branch": "master",
+  "head_sha": "d7772cd10c4b9b579f4f0dd8ded6a14c487a77bb",
+  "merge_base_sha": "5843d513521917c0bc57d5464f127b03e830bff9",
+  "title": "feat(core,common,platform-fastify): add query http method support",
+  "body": "## PR Checklist\r\nPlease check if your PR fulfills the following requirements:\r\n\r\n- [X] The commit message follows our guidelines: https://github.com/nestjs/nest/blob/master/CONTRIBUTING.md\r\n- [X] Tests for the changes have been added (for bug fixes / features)\r\n- [X] Docs have been added / updated (for bug fixes / features)\r\n\r\n\r\n## PR Type\r\nWhat kind of change does this PR introduce?\r\n\r\n<!-- Please check the one that applies to this PR using \"x\". -->\r\n- [ ] Bugfix\r\n- [X] Feature\r\n- [ ] Code style update (formatting, local variables)\r\n- [ ] Refactoring (no functional changes, no api changes)\r\n- [ ] Build related changes\r\n- [ ] CI related changes\r\n- [ ] Other... Please describe:\r\n\r\n## What is the current behavior?\r\nThe HTTP `QUERY` method is not explicitly supported.\r\n\r\nIssue Number: #17161 \r\n\r\n\r\n## What is the new behavior?\r\nThe HTTP `QUERY` method is now explicitly supported.\r\n\r\n\r\n## Does this PR introduce a breaking change?\r\n- [ ] Yes\r\n- [X] No\r\n\r\n## Other information\r\nI also updated the test that asserts that \"all non-POST methods return 200\". The test logic did not strictly match the title, it only tested that `GET` returned `200`.",
+  "why": "Believed sound: in the four months since the merge, every added line has stayed unchanged on the main branch. A later PR (nestjs/nest 17798) checked this code and found nothing to change.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

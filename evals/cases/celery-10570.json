@@ -1,0 +1,18 @@
+{
+  "id": "celery-10570",
+  "language": "python",
+  "owner": "celery",
+  "repo": "celery",
+  "number": 10570,
+  "merged": "2026-09-07T12:24:07Z",
+  "base_branch": "main",
+  "head_sha": "bc6f219d54286429f3cf48fbcabc1d42f5d36b86",
+  "merge_base_sha": "a8e89e5418b64be1c2b31a313dbe84e40558e3a8",
+  "title": "fix(worker): bound already-open broker sockets before connection teardown (GH-9705)",
+  "body": "## Summary\n\nFollow-up to #10242. Fixes #9705.\n\nAs @naokton pointed out in https://github.com/celery/celery/issues/9705#issuecomment-5105405566, the `collect(socket_timeout=COLLECT_SOCKET_TIMEOUT)` change in #10242 does not bound the read that actually hangs. `Connection.collect()` only calls `socket.setdefaulttimeout()`, which applies to sockets created *afterwards*. The socket that wedges is the one already open with a `BRPOP` outstanding: the redis transport drains it in `Channel.close()`, and on a half-open connection (peer gone silent without FIN/RST, e.g. a suspended VM or a firewall dropping the flow) that read never returns, so the worker never reaches `blueprint.restart()`.\n\nThe smoke test added in #10242 passed without the fix because `broker.kill()` stops the container and the kernel then sends RST on its behalf, so the read returns immediately. It never exercised a silent peer.\n\n## Root cause\n\n`socket.setdefaulttimeout()` is a factory setting, not a runtime one. Neither it, `default_socket_timeout()`, nor kombu's `collect(socket_timeout=...)` can bound a read on a socket that is already open. The only thing that can is `sock.settimeout()` on the live socket object.\n\n## Backwards compatibility\n\nThe timeout is only applied on the two teardown paths (connection error after connected, cold shutdown), and only to sockets that are already open. Warm shutdown, normal operation and startup are unchanged. Connections that expose no open socket where the helper looks are left alone.\n",
+  "why": "Believed sound: in the three months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

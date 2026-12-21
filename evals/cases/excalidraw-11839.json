@@ -1,0 +1,18 @@
+{
+  "id": "excalidraw-11839",
+  "language": "typescript",
+  "owner": "excalidraw",
+  "repo": "excalidraw",
+  "number": 11839,
+  "merged": "2026-08-05T18:10:18Z",
+  "base_branch": "master",
+  "head_sha": "b9b5f7fb3d30fd06001843aee987e28ab91bbf24",
+  "merge_base_sha": "1e22618ab2adee8e1947a218aa23dbacd6095c17",
+  "title": "feat(packages/excalidraw): add `props.className` ",
+  "body": "- props.className support for excalidraw container\r\n- and missing zen mode status class on container",
+  "why": "Believed sound: in the four months since the merge, every added line has stayed unchanged on the main branch, and no later PR or issue reports a problem with it.",
+  "bugs": [],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}

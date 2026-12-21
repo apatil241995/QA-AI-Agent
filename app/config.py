@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     max_diff_lines: int = 12_000
     max_file_diff_lines: int = 3_000
-    max_indexed_files: int = 5_000
+    max_indexed_files: int = 10_000
     git_timeout_seconds: float = 300
     linter_timeout_seconds: float = 120
 

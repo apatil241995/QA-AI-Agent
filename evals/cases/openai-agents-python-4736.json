@@ -1,0 +1,40 @@
+{
+  "id": "openai-agents-python-4736",
+  "language": "python",
+  "owner": "openai",
+  "repo": "openai-agents-python",
+  "number": 4736,
+  "merged": "2026-09-07T14:27:09Z",
+  "base_branch": "main",
+  "head_sha": "06a290b200690f16d990c6e6dfeb8d4d17bf90f9",
+  "merge_base_sha": "89c02c828ee8510fe9a84ee6675608193aa13b02",
+  "title": "fix(sessions): preserve concurrent writes during compaction",
+  "body": "This pull request fixes #4679 by serializing `OpenAIResponsesCompactionSession` mutations across the full `responses.compact` request and replacement window.\r\n\r\nBefore this change, `run_compaction` released its mutation lock while awaiting `responses.compact`, so a same-wrapper `add_items` could be overwritten by the later clear-and-replace, and a concurrent `clear_session` could be undone. The compaction lock now remains held from the history snapshot through replacement, so queued mutations run afterward and determine the final Session state.\r\n\r\nThe regression tests use deterministic event ordering to verify that a queued append survives after compacted output and that a queued clear leaves the Session empty. This change intentionally does not add backend-wide coordination for separate compaction wrapper instances because the released `Session` protocol does not expose a shared revision or compare-and-swap boundary.\r\n\r\nThis pull request resolves #4679.",
+  "why": "",
+  "bugs": [
+    {
+      "summary": "The runner looks up private `_get_items_with_generation` and `_add_items_with_generation` methods on the session. `EncryptedSession` forwards unknown attributes to the session it wraps, so the runner reads and writes the inner compaction session directly: new items are stored in plain text, and decryption and expiry filtering are skipped.",
+      "locations": [
+        {
+          "path": "src/agents/run_internal/session_persistence.py",
+          "start_line": 205,
+          "end_line": 212
+        },
+        {
+          "path": "src/agents/run_internal/session_persistence.py",
+          "start_line": 228,
+          "end_line": 237
+        },
+        {
+          "path": "src/agents/extensions/memory/encrypt_session.py",
+          "start_line": 137,
+          "end_line": 138
+        }
+      ],
+      "source": "https://github.com/openai/openai-agents-python/pull/4917"
+    }
+  ],
+  "real": [],
+  "false_alarms": [],
+  "confirmed": false
+}
