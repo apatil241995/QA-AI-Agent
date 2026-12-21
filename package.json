@@ -1,0 +1,8 @@
+{
+  "name": "qa-ai-agent-linters",
+  "private": true,
+  "description": "Only used to pin Oxlint, the JavaScript/TypeScript linter the review agent runs.",
+  "devDependencies": {
+    "oxlint": "1.98.0"
+  }
+}

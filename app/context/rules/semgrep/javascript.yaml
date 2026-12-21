@@ -1,0 +1,126 @@
+rules:
+  - id: code-from-string
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A string is run as code. If an attacker can influence it, they can run anything.
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(..., $X)
+          - pattern: setTimeout($X, ...)
+          - pattern: setInterval($X, ...)
+      - metavariable-pattern:
+          metavariable: $X
+          patterns:
+            - pattern-either:
+                - pattern: $A + $B
+                - pattern: "`...${$B}...`"
+                - pattern: $O.$P
+
+  - id: command-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command is built from a variable. Use execFile or spawn with an argument list.
+    patterns:
+      - pattern-either:
+          - pattern: $CP.exec($CMD, ...)
+          - pattern: $CP.execSync($CMD, ...)
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)
+      - metavariable-pattern:
+          metavariable: $CMD
+          pattern-either:
+            - pattern: $A + $B
+            - pattern: "`...${$B}...`"
+
+  - id: sql-built-from-strings
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: SQL is built by joining strings. Use query parameters.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.query($SQL, ...)
+          - pattern: $DB.execute($SQL, ...)
+          - pattern: $DB.raw($SQL, ...)
+          - pattern: $DB.$queryRawUnsafe($SQL, ...)
+          - pattern: $DB.$executeRawUnsafe($SQL, ...)
+      - metavariable-pattern:
+          metavariable: $SQL
+          pattern-either:
+            - pattern: $A + $B
+            - pattern: "`...${$B}...`"
+
+  - id: html-from-variable
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: A variable is written to the page as HTML. Unless it is sanitised, this allows XSS.
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $X
+          - pattern: $EL.outerHTML = $X
+          - pattern: $EL.insertAdjacentHTML($POS, $X)
+          - pattern: document.write($X)
+          - pattern: "<$TAG ... dangerouslySetInnerHTML={{__html: $X}} ... />"
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: $EL.insertAdjacentHTML($POS, "...")
+      - pattern-not: document.write("...")
+      - pattern-not: '<$TAG ... dangerouslySetInnerHTML={{__html: "..."}} ... />'
+
+  - id: request-data-in-file-path
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request data reaches a file path. Check that the resolved path stays in the folder.
+    pattern-either:
+      - pattern: fs.$METHOD(<... $REQ.params ...>, ...)
+      - pattern: fs.$METHOD(<... $REQ.query ...>, ...)
+      - pattern: fs.$METHOD(<... $REQ.body ...>, ...)
+      - pattern: $RES.sendFile(<... $REQ.params ...>, ...)
+      - pattern: $RES.sendFile(<... $REQ.query ...>, ...)
+
+  - id: open-redirect
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The redirect target comes from the request, so a link can send users anywhere.
+    pattern-either:
+      - pattern: $RES.redirect(<... $REQ.query ...>)
+      - pattern: $RES.redirect(<... $REQ.params ...>)
+      - pattern: $RES.redirect(<... $REQ.body ...>)
+
+  - id: tls-verification-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: TLS certificates are not checked, so connections can be intercepted.
+    pattern-either:
+      - pattern: "({..., rejectUnauthorized: false, ...})"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  - id: jwt-not-verified
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: jwt.decode does not check the signature. Use jwt.verify before trusting the claims.
+    pattern: jwt.decode(...)
+
+  - id: post-message-to-any-origin
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: The message is readable by any site that holds this window.
+    pattern: $W.postMessage($MSG, "*", ...)
+
+  - id: weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MD5 and SHA-1 are broken. Do not use them for passwords, signatures or tokens.
+    pattern-either:
+      - pattern: $C.createHash("md5")
+      - pattern: $C.createHash("sha1")
+
+  - id: predictable-secret
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Math.random is predictable. Use crypto.randomUUID or crypto.randomBytes.
+    patterns:
+      - pattern: $NAME = <... Math.random() ...>
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(token|secret|password|session|nonce|otp).*
