@@ -6,11 +6,14 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from statistics import mean, median
 
+from app.agents.team import ROLE_LABELS
 from app.models import Finding, Review
 from app.schemas import FindingStatus, ReviewStatus
 from evals.cases import Case
 from evals.grade import ReviewGrade, grade_version
 from evals.runner import Run
+
+_MODES = {"single": "one agent", "team": "a team of reviewers with a checker"}
 
 
 class Verdict(StrEnum):
@@ -87,7 +90,24 @@ def _score(
         if known and verdict is Verdict.CAUGHT:
             score.caught.add(known[1])
         score.doubts += _doubts(case, finding, known, match.reason if match else "")
+    score.doubts += _thrown_out(case, review, score.caught)
     return score
+
+
+def _thrown_out(case: Case, review: Review, caught: set[int]) -> list[str]:
+    """Known bugs that a reviewer may have found, but that the checker then ruled out."""
+    return [
+        f"{case.id}: the known bug was missed, but the checker ruled out “{item['title']}” next "
+        f"to it, at {item['path']}:{item['start_line']}. {item['reason']}"
+        for item in (review.coverage or {}).get("ruled_out", [])
+        if item["duplicate_of"] is None
+        and any(
+            place.is_near(item["path"], item["start_line"], item["start_line"])
+            for index, bug in enumerate(case.bugs)
+            if index not in caught
+            for place in bug.locations
+        )
+    ]
 
 
 def _verdict(
@@ -132,7 +152,7 @@ def report(run: Run, scores: list[ReviewScore], grades: dict[int, ReviewGrade]) 
         "TypeScript": [s for s in scores if s.case.language == "typescript"],
     }
     groups = {name: group for name, group in groups.items() if group}
-    columns = [_summarise(group) for group in groups.values()]
+    columns = [summarise(group) for group in groups.values()]
     config = run.info.config
     reviews_cost = sum(s.review.cost_usd for s in scores)
     judge_cost = sum(grade.cost_usd for grade in grades.values())
@@ -140,7 +160,7 @@ def report(run: Run, scores: list[ReviewScore], grades: dict[int, ReviewGrade]) 
         f"# Evaluation run: {run.info.name}",
         "",
         f"Started {run.info.created_at[:16].replace('T', ' ')} UTC. {config['model']} at "
-        f"{config['effort']} effort, {config['repeats']} "
+        f"{config['effort']} effort, {_MODES[config['review_mode']]}, {config['repeats']} "
         f"{'pass' if config['repeats'] == 1 else 'passes'} over "
         f"{len({s.case.id for s in scores})} PRs, code {config['code']}. "
         f"Total cost ${reviews_cost + judge_cost:.2f}, of which ${judge_cost:.2f} for grading.",
@@ -157,6 +177,7 @@ def report(run: Run, scores: list[ReviewScore], grades: dict[int, ReviewGrade]) 
         "versions on the same PRs and do not read much into small differences.",
         "",
     ]
+    lines += _agent_table(scores)
     lines += _bug_table(scores)
     for title, items in (
         ("Not scored", [f"{s.case.id}, pass {s.repeat}: {s.problem}" for s in scores if s.problem]),
@@ -167,7 +188,7 @@ def report(run: Run, scores: list[ReviewScore], grades: dict[int, ReviewGrade]) 
     return "\n".join(lines)
 
 
-def _summarise(scores: list[ReviewScore]) -> dict[str, str]:
+def summarise(scores: list[ReviewScore]) -> dict[str, str]:
     done = [s for s in scores if s.problem is None]
     sound = [s for s in done if not s.case.bugs]
     verdicts = Counter(verdict for s in done for verdict in s.verdicts.values())
@@ -236,6 +257,52 @@ def wilson(share: float, count: int) -> tuple[float, float]:
     return max(0.0, (centre - margin) / scale), min(1.0, (centre + margin) / scale)
 
 
+def _agent_table(scores: list[ReviewScore]) -> list[str]:
+    """For a team: what each agent contributes, and what it costs."""
+    done = [score for score in scores if score.problem is None]
+    agents = [(score, agent) for score in done for agent in score.review.agent_runs]
+    roles = [role for role in ROLE_LABELS if any(agent.role == role for _, agent in agents)]
+    if len(roles) < 2:
+        return []
+    found: dict[str, Counter[Verdict]] = {role: Counter() for role in roles}
+    for score in done:
+        role_of = {agent.id: agent.role for agent in score.review.agent_runs}
+        for finding in score.review.findings:
+            found[role_of[finding.agent_run_id]][score.verdicts[finding.id]] += 1
+    rows = []
+    for role in roles:
+        cost = sum(agent.cost_usd for _, agent in agents if agent.role == role) / len(done)
+        counts = found[role]
+        wrong = counts[Verdict.WRONG] + counts[Verdict.DUPLICATE]
+        numbers = (
+            ["", "", "", ""]
+            if role == "verifier"
+            else [
+                str(counts[Verdict.CAUGHT]),
+                str(counts[Verdict.REAL]),
+                str(wrong),
+                str(counts[Verdict.UNJUDGED]),
+            ]
+        )
+        label = ROLE_LABELS[role].capitalize()
+        rows.append(f"| {label} | {' | '.join(numbers)} | ${cost:.2f} |")
+    ruled_out = [
+        item for score in done for item in (score.review.coverage or {}).get("ruled_out", [])
+    ]
+    repeated = sum(item["duplicate_of"] is not None for item in ruled_out)
+    return [
+        "## Agents",
+        "",
+        "| | Known bugs | Also real | Wrong or repeated | Not judged | Cost per review |",
+        "|---|---|---|---|---|---|",
+        *rows,
+        "",
+        f"The checker also ruled out {len(ruled_out) - repeated} findings as not real and "
+        f"{repeated} as duplicates. A duplicate counts only for the agent whose finding was kept.",
+        "",
+    ]
+
+
 def _bug_table(scores: list[ReviewScore]) -> list[str]:
     rows = []
     for case in {s.case.id: s.case for s in scores}.values():
@@ -267,7 +334,7 @@ def _warnings(run: Run, scores: list[ReviewScore]) -> list[str]:
             (f"Draft: the labels of {unconfirmed} PRs are not confirmed.", unconfirmed),
             (f"{missing} reviews have no score. They are listed below and left out.", missing),
             (f"Some answers came from another model: {', '.join(sorted(other))}.", other),
-            (f"{partial} reviews covered only part of their PR.", partial),
+            (f"{partial} reviews are incomplete: a file was skipped or an agent failed.", partial),
         )
         if applies
     ]

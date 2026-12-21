@@ -115,6 +115,8 @@ class Finding(Base):
     suggested_fix: Mapped[str] = mapped_column(Text)
     replacement_code: Mapped[str | None] = mapped_column(Text)
     snippet: Mapped[str] = mapped_column(Text)
+    # What the verifier found when it checked this. None if it was not double-checked.
+    verification: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     review: Mapped[Review] = relationship(back_populates="findings")

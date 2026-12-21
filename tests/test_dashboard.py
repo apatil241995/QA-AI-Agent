@@ -6,7 +6,7 @@ import pytest
 from app.auth import COOKIE
 from app.config import Settings
 from tests.conftest import PASSWORD, PY_HEAD
-from tests.fakes import FakeClaude, FakeGitHub, GitRepo, answer, finding
+from tests.fakes import FakeClaude, FakeGitHub, FakeTeam, GitRepo, answer, finding, rulings
 from tests.test_app import TOKEN, URL, finished, github, serve
 
 __all__ = ["github"]
@@ -281,3 +281,24 @@ async def test_only_the_running_review_refreshes(settings: Settings, github: Fak
         client.headers.update(TOKEN)
         await finished(client, 1)
         assert "http-equiv" not in (await client.get("/reviews/1")).text
+
+
+async def test_team_results_are_explained(settings: Settings, github: FakeGitHub):
+    settings.review_mode = "team"
+    claude = FakeTeam(
+        correctness=[answer([finding(title="Kept")])],
+        security=[answer([finding(title=HOSTILE), finding(title="Copy")])],
+        verifier=[rulings((1, "real"), (2, "not_real"), (3, "duplicate", 1))],
+    )
+    async with serve(settings, github, claude) as client:
+        created = await client.post("/api/reviews", json={"pr_url": URL})
+        await finished(client, created.json()["id"])
+        await sign_in(client)
+        page = (await client.get("/reviews/1")).text
+    assert "from the correctness reviewer" in page
+    assert "What the checker found" in page
+    assert "Checked 1." in page
+    assert "Ruled out by the checker (2)" in page
+    assert "Same as “Kept”" in page
+    assert "Performance reviewer: completed, $0.00" in page
+    assert "<script>alert" not in page

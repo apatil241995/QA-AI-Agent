@@ -108,7 +108,9 @@ def run_config(settings: Settings) -> dict[str, str | int | float]:
     """What must stay the same for the results of one run to belong together."""
     return {
         "model": settings.model,
+        "review_mode": settings.review_mode,
         "effort": settings.reviewer_effort,
+        "verifier_effort": settings.verifier_effort,
         "max_cost_usd": settings.max_cost_usd,
         "max_turns": settings.max_turns,
         "max_output_tokens": settings.max_output_tokens,

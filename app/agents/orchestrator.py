@@ -6,17 +6,17 @@ from collections.abc import Callable
 from pathlib import Path
 
 from anthropic import AsyncAnthropic, CredentialsError
-from sqlalchemy import func, select
 
-from app.agents.loop import NO_CREDENTIALS, AgentResult, Limits
-from app.agents.reviewer import CheckedFindings, check_findings, run_reviewer
+from app.agents.loop import NO_CREDENTIALS
+from app.agents.recorder import RunRecorder
+from app.agents.team import Job, Outcome, review_alone, review_as_team
 from app.config import Settings
 from app.context.builder import ReviewContext, build_context
 from app.context.workspace import Workspace, WorkspaceError
 from app.db import SessionFactory
 from app.github.client import GitHubError, PullRequestRef, PullSource
-from app.models import AgentRun, Finding, Review, utcnow
-from app.schemas import ReviewOutput, ReviewStatus, RunStatus
+from app.models import Finding, Review, utcnow
+from app.schemas import ReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -88,105 +88,49 @@ class Orchestrator:
             if not context.files:
                 await self._finish_without_review(review_id, context)
                 return
-            await self._update(review_id, stage="Reviewing")
-            run_id, result = await self._review(review_id, context, claude)
-            checked = check_findings(context, result.output) if result.output else CheckedFindings()
-            await self._store(review_id, run_id, context, result, checked)
+            outcome = await self._review(review_id, context, claude)
+            await self._store(review_id, context, outcome)
 
     async def _review(
         self, review_id: int, context: ReviewContext, claude: AsyncAnthropic
-    ) -> tuple[int, AgentResult[ReviewOutput]]:
+    ) -> Outcome:
         settings = self._settings
-        async with self._sessions.begin() as session:
-            # Earlier attempts count too, so restarts cannot spend past the limit.
-            spent = await session.scalar(
-                select(func.coalesce(func.sum(AgentRun.cost_usd), 0.0)).where(
-                    AgentRun.review_id == review_id
-                )
-            )
-            run = AgentRun(review_id=review_id, role="reviewer", model=settings.model)
-            session.add(run)
-            await session.flush()
-            run_id = run.id
+        recorder = RunRecorder(self._sessions, review_id, settings.model)
+        # Earlier attempts count too, so restarts cannot spend past the limit.
+        budget = settings.max_cost_usd - await recorder.spent()
+        if budget <= 0:
+            return Outcome(error="Earlier attempts already used the cost limit for this review.")
 
-        async def save_progress(result: AgentResult[ReviewOutput]) -> None:
-            await self._save_run(run_id, result)
+        async def show(stage: str) -> None:
+            await self._update(review_id, stage=stage)
 
-        remaining = settings.max_cost_usd - (spent or 0.0)
-        if remaining <= 0:
-            result = AgentResult[ReviewOutput](
-                status=RunStatus.FAILED,
-                error="Earlier attempts already used the cost limit for this review.",
-                model=settings.model,
-            )
-        else:
-            result = await run_reviewer(
-                claude,
-                context,
-                model=settings.model,
-                effort=settings.reviewer_effort,
-                limits=Limits(
-                    max_turns=settings.max_turns,
-                    max_cost_usd=remaining,
-                    max_output_tokens=settings.max_output_tokens,
-                ),
-                on_turn=save_progress,
-            )
-        await self._save_run(run_id, result, final=True)
-        return run_id, result
+        job = Job(claude, context, settings, recorder, budget, on_stage=show)
+        return await (review_as_team(job) if settings.review_mode == "team" else review_alone(job))
 
-    async def _save_run(
-        self, run_id: int, result: AgentResult[ReviewOutput], *, final: bool = False
-    ) -> None:
-        usage = result.usage
-        async with self._sessions.begin() as session:
-            run = await session.get_one(AgentRun, run_id)
-            run.model = result.model
-            run.turns = result.turns
-            run.stop_reason = result.stop_reason
-            run.input_tokens = usage.input_tokens
-            run.output_tokens = usage.output_tokens
-            run.cache_read_tokens = usage.cache_read_tokens
-            run.cache_write_tokens = usage.cache_write_tokens
-            run.cost_usd = usage.cost_usd
-            if final:
-                run.status = result.status
-                run.error = result.error
-                run.trace = result.messages
-                run.finished_at = utcnow()
-
-    async def _store(
-        self,
-        review_id: int,
-        run_id: int,
-        context: ReviewContext,
-        result: AgentResult[ReviewOutput],
-        checked: CheckedFindings,
-    ) -> None:
-        incomplete = list(context.incomplete_reasons)
-        if result.status is RunStatus.LIMITED and result.error:
-            incomplete.append(result.error)
-        if result.output is None:
+    async def _store(self, review_id: int, context: ReviewContext, outcome: Outcome) -> None:
+        incomplete = [*context.incomplete_reasons, *outcome.incomplete]
+        if outcome.error is not None:
             status = ReviewStatus.FAILED
         else:
             status = ReviewStatus.PARTIAL if incomplete else ReviewStatus.COMPLETED
         async with self._sessions.begin() as session:
-            for finding in checked.kept:
+            for finding in outcome.findings:
                 session.add(
                     Finding(
                         review_id=review_id,
-                        agent_run_id=run_id,
+                        agent_run_id=finding.run_id,
                         in_diff=finding.in_diff,
                         snippet=finding.snippet,
+                        verification=finding.verification,
                         **finding.draft.model_dump(mode="json"),
                     )
                 )
             review = await session.get_one(Review, review_id)
             review.status = status
             review.stage = None
-            review.error = result.error if result.output is None else None
-            review.summary = result.output.summary if result.output else None
-            review.coverage = _coverage(context, incomplete, checked.dropped)
+            review.error = outcome.error
+            review.summary = outcome.summary
+            review.coverage = _coverage(context, incomplete, outcome)
             review.finished_at = utcnow()
 
     async def _finish_without_review(self, review_id: int, context: ReviewContext) -> None:
@@ -196,7 +140,7 @@ class Orchestrator:
             status=ReviewStatus.PARTIAL if incomplete else ReviewStatus.COMPLETED,
             stage=None,
             summary="No reviewable files: every changed file was skipped.",
-            coverage=_coverage(context, incomplete, []),
+            coverage=_coverage(context, incomplete, Outcome()),
             finished_at=utcnow(),
         )
 
@@ -216,12 +160,23 @@ class Orchestrator:
                 setattr(review, name, value)
 
 
-def _coverage(context: ReviewContext, incomplete: list[str], dropped: list[str]) -> dict:
+def _coverage(context: ReviewContext, incomplete: list[str], outcome: Outcome) -> dict:
     return {
         "languages": context.languages,
         "reviewed_files": [file.path for file in context.files],
         "skipped_files": [{"path": f.path, "reason": f.reason} for f in context.skipped],
         "incomplete": incomplete,
         "linter_failures": context.linter_failures,
-        "dropped_findings": dropped,
+        "dropped_findings": outcome.dropped,
+        "ruled_out": [
+            {
+                "title": item.finding.draft.title,
+                "path": item.finding.draft.path,
+                "start_line": item.finding.draft.start_line,
+                "agent_run_id": item.finding.run_id,
+                "reason": item.reason,
+                "duplicate_of": item.kept.draft.title if item.kept else None,
+            }
+            for item in outcome.ruled_out
+        ],
     }

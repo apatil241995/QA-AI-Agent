@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
 import httpx2
@@ -14,12 +15,13 @@ from app.github.client import PullRequestRef
 from app.main import create_app
 from app.schemas import FindingUpdate
 from evals.cases import Case, Known, Location, describe, load_cases, save_case
+from evals.compare import Difference, compare
 from evals.grade import grade_all, load_grades
 from evals.label import learn, show_known_verdicts
 from evals.runner import Budget, Run, RunError, review_all, start_run
 from evals.score import ReviewScore, Verdict, report, score_run, wilson
 from tests.conftest import PASSWORD, PY_BASE, PY_HEAD
-from tests.fakes import FakeClaude, GitRepo, answer, finding, reply
+from tests.fakes import FakeClaude, FakeTeam, GitRepo, answer, finding, reply, rulings
 
 MODEL = "claude-opus-5-5"
 BUG = Known(
@@ -287,6 +289,78 @@ async def test_labelling_cannot_spend_or_post(tmp_path, settings, cases):
         await asyncio.sleep(0.05)
         rows = (await client.get("/api/reviews", headers=headers)).json()
         assert {row["status"] for row in rows} == {"queued"}  # no worker picked them up
+
+
+async def test_team_report(tmp_path, settings, cases):
+    """The report shows what each agent contributes, and when the checker threw out a known bug."""
+    settings.review_mode = "team"
+    near_the_bug = finding(title="Wrong call", path="app/views.py", start_line=5, end_line=5)
+
+    def team() -> object:
+        return FakeTeam(
+            security=[answer([finding(title="New")])],
+            cross_file=[answer([near_the_bug])],
+            verifier=[rulings((1, "real"), (2, "not_real"))],
+        ).client
+
+    scores, text = await review_and_grade(
+        tmp_path / "run", settings, cases[:1], team, always(matches("none"))
+    )
+    assert scores[0].caught == set()
+    assert "a team of reviewers with a checker" in text
+    assert "| Security reviewer | 0 | 0 | 0 | 1 | $0.00 |" in text
+    assert "| Checker |  |  |  |  | $0.00 |" in text
+    assert "ruled out 1 findings as not real and 0 as duplicates" in text
+    assert "the checker ruled out “Wrong call” next to it, at app/views.py:5. Checked 2." in text
+
+
+async def test_compare_runs(tmp_path, settings, cases):
+    async def run_one(name: str, reviewer: Callable, judge: Callable) -> Run:
+        await review_and_grade(tmp_path / name, settings, cases[:1], reviewer, judge)
+        async with await start_run(tmp_path / name, settings, cases[:1], 1) as run:
+            scores = (await scored(run, cases))[0]
+        return run, scores
+
+    nothing = await run_one("first", always(answer()), always())
+    broken = await run_one("broken", always(reply(stop="refusal")), always())
+    unsure = await run_one("unsure", always(answer([finding()])), always(matches("none")))
+    settings.review_mode = "team"
+
+    def team() -> object:
+        return FakeTeam(cross_file=[answer([CALLER])], verifier=[rulings((1, "real"))]).client
+
+    found = await run_one("second", team, always(matches("K1")))
+
+    text = compare(*nothing, *found)
+    assert "What differs: review_mode (single → team)." in text
+    assert "| **Known bugs caught** | 0 of 1 (0%" in text
+    assert "| 0 of 1 | 1 of 1 |" in text
+    # One more bug is not enough to rule out luck.
+    assert "**second is not shown to be better, so first stays.**" in text
+    assert "at least this well on known bugs 50% of the time" in text
+    # A failed review is no score, and findings nobody judged are no verdict.
+    text = compare(*broken, *found)
+    assert "one side has no score: app-7" in text
+    assert "better" not in text
+    assert "**No verdict yet: 1 new findings of unsure" in compare(*unsure, *found)
+
+
+@pytest.mark.parametrize(
+    ("values", "chance", "better"),
+    [
+        ([0, 0, 0], 1, False),
+        ([1, 1, 1, 1], 1 / 16, False),
+        ([1, 1, 1, 1, 1, 0], 1 / 32, True),
+        ([1, 1, 1, 1, 1, -1], 7 / 64, False),
+        ([-1, -1, -1, -1, -1], 1, False),
+        # With several passes a PR can differ by a part of a bug.
+        ([Fraction(1, 3)] * 5, 1 / 32, True),
+    ],
+)
+def test_only_a_clear_difference_counts(values, chance: float, better: bool):
+    difference = Difference({str(n): Fraction(value) for n, value in enumerate(values)})
+    assert difference.chance == pytest.approx(chance)
+    assert difference.is_better is better
 
 
 def test_case_files(tmp_path, cases):

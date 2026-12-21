@@ -23,6 +23,7 @@ from app.github.client import GitHubClient, GitHubError, PullRequest, PullReques
 from app.main import create_app
 from app.models import Finding, Review
 from evals.cases import CASES_DIR, Case, case_id, describe, load_cases, save_case
+from evals.compare import compare
 from evals.grade import grade_all, load_grades
 from evals.label import learn, show_known_verdicts
 from evals.runner import Budget, RunError, open_run, review_all, start_run
@@ -48,6 +49,7 @@ def main() -> None:
 
     run = command("run", "Review the cases and grade the results. Costs money.")
     run.add_argument("name", help="name of a new run, or of one to continue")
+    run.add_argument("--mode", choices=["single", "team"], help="left out: REVIEW_MODE")
     run.add_argument("--only", nargs="+", metavar="ID", help="use only these cases")
     run.add_argument("--repeats", type=int, default=1, help="passes over the cases")
     run.add_argument("--parallel", type=int, default=3)
@@ -63,6 +65,9 @@ def main() -> None:
         ("label", "Open the dashboard on a run, to judge its new findings."),
     ):
         command(name, text).add_argument("name")
+    versus = command("compare", "Is the second run better than the first?")
+    versus.add_argument("first")
+    versus.add_argument("second")
     save = command("save-labels", "Add your decisions from a run to the cases.")
     save.add_argument("name", nargs="?", help="left out: use your own reviews instead of a run")
 
@@ -84,6 +89,8 @@ def main() -> None:
                 asyncio.run(_grade(settings, args.name, Budget(args.budget)))
             case "report":
                 asyncio.run(_report(settings, args.name))
+            case "compare":
+                asyncio.run(_compare(settings, args.first, args.second))
             case "label":
                 _label(settings, args.name)
             case "save-labels":
@@ -214,6 +221,8 @@ async def _run(settings: Settings, args: argparse.Namespace) -> None:
             f"One review may cost up to ${settings.max_cost_usd:.2f} (MAX_COST_USD), so the budget "
             "has to be at least that."
         )
+    if args.mode:
+        settings = settings.model_copy(update={"review_mode": args.mode})
     await _preflight(settings)
     budget = Budget(args.budget)
     done = 0
@@ -268,6 +277,22 @@ async def _report(settings: Settings, name: str) -> None:
         text = report(run, scores, grades)
         (run.folder / "report.md").write_text(text)
         print(f"{text}\nSaved as {run.folder / 'report.md'}")
+
+
+async def _compare(settings: Settings, first: str, second: str) -> None:
+    cases = load_cases()
+    async with (
+        open_run(_folder(settings, first)) as one,
+        open_run(_folder(settings, second)) as two,
+    ):
+        scores = [
+            score_run(run, await run.reviews(), cases, load_grades(run), settings.model)
+            for run in (one, two)
+        ]
+        text = compare(one, scores[0], two, scores[1])
+        target = two.folder / f"compared-with-{first}.md"
+    target.write_text(text + "\n")
+    print(f"{text}\n\nSaved as {target}")
 
 
 def _label(settings: Settings, name: str) -> None:

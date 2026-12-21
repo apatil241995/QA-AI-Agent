@@ -3,11 +3,13 @@ import json
 import httpx2
 import pytest
 
-from app.agents.loop import AgentResult, Limits, run_agent
+from app.agents.loop import AgentResult, Limits, Purse, run_agent
 from app.schemas import ReviewOutput, RunStatus
 from tests.fakes import FakeClaude, answer, reply, thinking, tool_use
 
-LIMITS = Limits(max_turns=10, max_cost_usd=1, max_output_tokens=1000)
+
+def limits(max_turns: int = 10, usd: float = 1) -> Limits:
+    return Limits(max_turns=max_turns, max_output_tokens=1000, purse=Purse(usd))
 
 
 class Echo:
@@ -21,7 +23,9 @@ class Echo:
         return json.dumps(arguments), arguments == {"bad": True}
 
 
-async def run(claude: FakeClaude, limits: Limits = LIMITS, **extra) -> AgentResult[ReviewOutput]:
+async def run(
+    claude: FakeClaude, within: Limits | None = None, **extra
+) -> AgentResult[ReviewOutput]:
     return await run_agent(
         claude.client,
         model="claude-opus-5-5",
@@ -30,7 +34,7 @@ async def run(claude: FakeClaude, limits: Limits = LIMITS, **extra) -> AgentResu
         content=[{"type": "text", "text": "Review this."}],
         tools=Echo(),
         output_type=ReviewOutput,
-        limits=limits,
+        limits=within or limits(),
         **extra,
     )
 
@@ -83,16 +87,16 @@ async def test_request_settings():
 
 
 @pytest.mark.parametrize(
-    "limits",
+    "within",
     [
-        Limits(max_turns=2, max_cost_usd=100, max_output_tokens=1000),
+        limits(max_turns=2, usd=100),
         # One turn costs 0.0014 dollars, which is over 80% of this.
-        Limits(max_turns=100, max_cost_usd=0.0015, max_output_tokens=1000),
+        limits(max_turns=100, usd=0.0015),
     ],
 )
-async def test_limits_ask_for_an_answer_instead_of_losing_the_work(limits: Limits):
+async def test_limits_ask_for_an_answer_instead_of_losing_the_work(within: Limits):
     claude = FakeClaude(reply(tool_use("echo", {}), stop="tool_use"), answer(summary="Partial."))
-    result = await run(claude, limits)
+    result = await run(claude, within)
     assert result.status is RunStatus.LIMITED
     assert result.output.summary == "Partial."
     assert "limit" in result.error

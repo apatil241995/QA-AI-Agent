@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from app import services
+from app.agents.team import ROLE_LABELS
 from app.api.deps import NotWhileLabelling, PublisherDep, SessionDep, WorkerDep
 from app.auth import COOKIE, SESSION_SECONDS, FormDep, LoginDep, Session
 from app.github.markdown import build_post
@@ -167,6 +168,7 @@ async def review_page(
         review=review,
         findings=findings,
         counts=Counter(finding.status for finding in findings),
+        agents={run.id: ROLE_LABELS.get(run.role, run.role) for run in review.agent_runs},
         not_ready=_not_ready(review),
         active=active,
         refresh=active or review.publish_status == PublishStatus.POSTING,

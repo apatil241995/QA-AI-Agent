@@ -14,7 +14,7 @@ from pathlib import Path
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agents.loop import Limits, run_agent
+from app.agents.loop import Limits, Purse, run_agent
 from app.models import Finding, Review
 from evals.cases import Case, Known
 from evals.runner import Budget, Run
@@ -150,7 +150,7 @@ async def _compare(
         content=[{"type": "text", "text": _material(case, known, review.findings)}],
         tools=None,
         output_type=Matches,
-        limits=Limits(max_turns=1, max_cost_usd=_JUDGE_LIMIT_USD, max_output_tokens=16_000),
+        limits=Limits(max_turns=1, max_output_tokens=16_000, purse=Purse(_JUDGE_LIMIT_USD)),
     )
     grade = ReviewGrade(version=version, cost_usd=result.usage.cost_usd, error=result.error)
     if result.output is None:

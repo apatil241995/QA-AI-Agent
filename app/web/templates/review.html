@@ -20,7 +20,7 @@
 {% set coverage = review.coverage or {} %}
 {% if coverage.incomplete %}
 <div class="notice warn">
-  <strong>Part of this PR was not reviewed</strong>
+  <strong>This review is incomplete</strong>
   <ul>{% for reason in coverage.incomplete %}<li>{{ reason }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
@@ -58,7 +58,7 @@
     <h2>{{ finding.title }}</h2>
     {% if finding.status != "pending" %}<span class="badge {{ 'good' if finding.status != 'rejected' else '' }}">{{ "Posted" if finding.status == "published" else finding.status|capitalize }}</span>{% endif %}
   </header>
-  <p class="meta">{{ finding.category|capitalize }} · {{ finding.confidence }} confidence · <code>{{ finding.path }}:{{ finding.start_line }}{% if finding.end_line > finding.start_line %}-{{ finding.end_line }}{% endif %}</code>{% if not finding.in_diff %} · outside the changed lines{% endif %}</p>
+  <p class="meta">{{ finding.category|capitalize }} · {{ finding.confidence }} confidence · <code>{{ finding.path }}:{{ finding.start_line }}{% if finding.end_line > finding.start_line %}-{{ finding.end_line }}{% endif %}</code>{% if not finding.in_diff %} · outside the changed lines{% endif %}{% if agents|length > 1 %} · from the {{ agents[finding.agent_run_id] }}{% endif %}</p>
   {% if finding.status == "rejected" and last %}
   <p class="meta">{{ reject_labels.get(last.reject_reason, "") }}{% if last.note %}: {{ last.note }}{% endif %}</p>
   {% endif %}
@@ -70,6 +70,7 @@
   <pre class="code replacement" tabindex="0">{{ finding.replacement_code or "(delete these lines)" }}</pre>
   {% endif %}
   {% if finding.evidence %}<details><summary>Evidence</summary><p class="text">{{ finding.evidence }}</p></details>{% endif %}
+  {% if finding.verification %}<details><summary>What the checker found</summary><p class="text">{{ finding.verification }}</p></details>{% endif %}
 
   {% if not locked %}
   <div class="actions">
@@ -147,11 +148,21 @@
     <button>Review this PR again</button>
   </form>
   {% endif %}
+  {% if coverage.ruled_out %}
+  <details>
+    <summary>Ruled out by the checker ({{ coverage.ruled_out|length }})</summary>
+    <ul>
+      {% for item in coverage.ruled_out %}<li><strong>{{ item.title }}</strong> (<code>{{ item.path }}:{{ item.start_line }}</code>, from the {{ agents[item.agent_run_id] }}). {% if item.duplicate_of %}Same as “{{ item.duplicate_of }}”. {% endif %}{{ item.reason }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
   {% if coverage %}
   <details>
     <summary>What was checked</summary>
     <ul>
       <li>{{ coverage.reviewed_files|length }} files reviewed{% if coverage.reviewed_files %}: {{ coverage.reviewed_files|join(", ") }}{% endif %}</li>
+      {% if agents|length > 1 %}{% for run in review.agent_runs %}<li>{{ agents[run.id]|capitalize }}: {{ run.status }}, ${{ "%.2f"|format(run.cost_usd) }}</li>{% endfor %}{% endif %}
       {% for file in coverage.skipped_files %}<li>Skipped {{ file.path }} ({{ file.reason }})</li>{% endfor %}
       {% for name, reason in coverage.linter_failures.items() %}<li>The {{ name }} linter did not run: {{ reason }}</li>{% endfor %}
       {% for item in coverage.dropped_findings %}<li>Dropped a finding that pointed at missing code. {{ item }}</li>{% endfor %}

@@ -1,11 +1,12 @@
 """Run one reviewer agent and check that its findings point at real code."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from anthropic import AsyncAnthropic
 
-from app.agents.loop import AgentResult, Limits, run_agent
+from app.agents.loop import AgentResult, Limits, OnTurn, run_agent
 from app.agents.prompts import REVIEWER_SYSTEM, reviewer_task
 from app.agents.tools import Toolbox
 from app.context.builder import ReviewContext
@@ -19,8 +20,12 @@ _MAX_SNIPPET_LINES = 40
 @dataclass(frozen=True, slots=True)
 class CheckedFinding:
     draft: FindingDraft
+    # The agent run that reported it.
+    run_id: int
     in_diff: bool
     snippet: str
+    # What the verifier found when it checked this. None if nobody did.
+    verification: str | None = None
 
 
 @dataclass(slots=True)
@@ -37,26 +42,34 @@ async def run_reviewer(
     model: str,
     effort: str,
     limits: Limits,
-    on_turn: Callable[[AgentResult[ReviewOutput]], Awaitable[None]] | None = None,
+    role: str | None = None,
+    on_turn: OnTurn[ReviewOutput] | None = None,
+    on_output: Callable[[], None] | None = None,
 ) -> AgentResult[ReviewOutput]:
+    """`role` is the focus of a reviewer in a team. Without one, it looks at everything."""
     return await run_agent(
         client,
         model=model,
         effort=effort,
         system=REVIEWER_SYSTEM,
         content=[
-            # Cached separately, so that several reviewers can share it.
-            {"type": "text", "text": context.render(), "cache_control": {"type": "ephemeral"}},
-            {"type": "text", "text": reviewer_task(context.languages)},
+            pull_request_block(context),
+            {"type": "text", "text": reviewer_task(context.languages, role)},
         ],
         tools=Toolbox(context),
         output_type=ReviewOutput,
         limits=limits,
         on_turn=on_turn,
+        on_output=on_output,
     )
 
 
-def check_findings(context: ReviewContext, output: ReviewOutput) -> CheckedFindings:
+def pull_request_block(context: ReviewContext) -> dict[str, Any]:
+    """Cached separately from what follows it, so that several reviewers can share it."""
+    return {"type": "text", "text": context.render(), "cache_control": {"type": "ephemeral"}}
+
+
+def check_findings(context: ReviewContext, output: ReviewOutput, run_id: int) -> CheckedFindings:
     result = CheckedFindings()
     for draft in output.findings:
         try:
@@ -73,6 +86,7 @@ def check_findings(context: ReviewContext, output: ReviewOutput) -> CheckedFindi
         result.kept.append(
             CheckedFinding(
                 draft=draft,
+                run_id=run_id,
                 in_diff=file is not None and file.accepts_comment(draft.start_line, draft.end_line),
                 snippet=_snippet(lines, draft.start_line, draft.end_line),
             )

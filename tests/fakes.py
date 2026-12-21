@@ -9,6 +9,7 @@ from typing import Any
 import httpx2
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 
+from app.agents.prompts import TEAM, VERIFIER_SYSTEM
 from app.github.client import GitHubClient
 
 DEFAULT_USAGE = {
@@ -75,7 +76,7 @@ class FakeClaude:
         assert request.url.path == "/v1/messages"
         body = json.loads(request.content)
         self.requests.append(body)
-        item = self._replies.pop(0)
+        item = self._next(body)
         if callable(item):
             item = item(body)
         if isinstance(item, httpx2.Response):
@@ -83,6 +84,53 @@ class FakeClaude:
         return httpx2.Response(
             200, headers={"content-type": "text/event-stream"}, content=_stream(item)
         )
+
+    def _next(self, body: dict) -> Any:
+        return self._replies.pop(0)
+
+
+class FakeTeam(FakeClaude):
+    """Gives each agent its own script, because reviewers run at the same time.
+
+    A script is a list of replies, or a function that makes one. Agents without a script find
+    nothing.
+    """
+
+    def __init__(self, **scripts: list | Callable[[dict], dict]) -> None:
+        super().__init__()
+        self._scripts = scripts
+
+    def _next(self, body: dict) -> Any:
+        script = self._scripts.get(role_of(body))
+        if script is None:
+            return answer()
+        return script if callable(script) else script.pop(0)
+
+    def asked(self, role: str) -> list[dict]:
+        return [body for body in self.requests if role_of(body) == role]
+
+
+def role_of(body: dict) -> str:
+    if body["system"][0]["text"] == VERIFIER_SYSTEM:
+        return "verifier"
+    task = body["messages"][0]["content"][1]["text"]
+    return next((role for role, focus in TEAM.items() if focus in task), "reviewer")
+
+
+def rulings(*items: tuple) -> dict:
+    """Each item is (finding, decision) or (finding, "duplicate", kept finding)."""
+    found = [
+        {
+            "finding": number,
+            "reason": f"Checked {number}.",
+            "decision": decision,
+            "duplicate_of": kept[0] if kept else None,
+            "severity": "medium",
+            "confidence": "low",
+        }
+        for number, decision, *kept in items
+    ]
+    return reply({"type": "text", "text": json.dumps({"rulings": found})})
 
 
 def _stream(message: dict) -> bytes:

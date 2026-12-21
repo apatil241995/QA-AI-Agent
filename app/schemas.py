@@ -157,6 +157,7 @@ class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    agent_run_id: int
     category: Category
     severity: Severity
     confidence: Confidence
@@ -171,6 +172,7 @@ class FindingOut(BaseModel):
     suggested_fix: str
     replacement_code: str | None
     snippet: str
+    verification: str | None
 
 
 class AgentRunOut(BaseModel):

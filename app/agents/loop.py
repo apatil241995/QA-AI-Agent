@@ -37,11 +37,23 @@ class ToolRunner(Protocol):
     async def run(self, name: str, arguments: object) -> tuple[str, bool]: ...
 
 
+@dataclass(slots=True)
+class Purse:
+    """Money for one agent, or for several that spend it together."""
+
+    limit_usd: float
+    spent_usd: float = 0.0
+
+    @property
+    def nearly_empty(self) -> bool:
+        return self.spent_usd >= self.limit_usd * _WRAP_UP_AT
+
+
 @dataclass(frozen=True, slots=True)
 class Limits:
     max_turns: int
-    max_cost_usd: float
     max_output_tokens: int
+    purse: Purse
 
 
 @dataclass(slots=True)
@@ -58,6 +70,9 @@ class AgentResult[T: BaseModel]:
     messages: list[dict[str, Any]] = field(default_factory=list)
 
 
+type OnTurn[T: BaseModel] = Callable[[AgentResult[T]], Awaitable[None]]
+
+
 async def run_agent[T: BaseModel](
     client: AsyncAnthropic,
     *,
@@ -68,8 +83,10 @@ async def run_agent[T: BaseModel](
     tools: ToolRunner | None,
     output_type: type[T],
     limits: Limits,
-    on_turn: Callable[[AgentResult[T]], Awaitable[None]] | None = None,
+    on_turn: OnTurn[T] | None = None,
+    on_output: Callable[[], None] | None = None,
 ) -> AgentResult[T]:
+    """Calls on_output whenever an answer starts to arrive, and on_turn when it is complete."""
     result = AgentResult[T](model=model, messages=[{"role": "user", "content": content}])
     wrapping_up = False
     while True:
@@ -84,6 +101,7 @@ async def run_agent[T: BaseModel](
                 output_type=output_type,
                 max_tokens=limits.max_output_tokens,
                 allow_tools=not wrapping_up,
+                on_output=on_output,
             )
         except anthropic.AnthropicError as error:
             return _failed(result, _explain(error))
@@ -96,7 +114,9 @@ async def run_agent[T: BaseModel](
         result.turns += 1
         result.model = message.model
         result.stop_reason = message.stop_reason
+        before = result.usage.cost_usd
         result.usage.add(message.model, message.usage)
+        limits.purse.spent_usd += result.usage.cost_usd - before
         result.messages.append({"role": "assistant", "content": _as_params(message)})
         if on_turn is not None:
             await on_turn(result)
@@ -108,10 +128,7 @@ async def run_agent[T: BaseModel](
                 if wrapping_up:
                     return _failed(result, "The agent kept calling tools after its limit.")
                 results = await _run_tools(tools, message)
-                wrapping_up = (
-                    result.turns >= limits.max_turns - 1
-                    or result.usage.cost_usd >= limits.max_cost_usd * _WRAP_UP_AT
-                )
+                wrapping_up = result.turns >= limits.max_turns - 1 or limits.purse.nearly_empty
                 if wrapping_up:
                     results.append({"type": "text", "text": _WRAP_UP})
                 result.messages.append({"role": "user", "content": results})
@@ -137,6 +154,7 @@ async def _call(
     output_type: type[BaseModel],
     max_tokens: int,
     allow_tools: bool,
+    on_output: Callable[[], None] | None,
 ) -> BetaMessage:
     async with client.beta.messages.stream(
         model=model,
@@ -158,6 +176,9 @@ async def _call(
         betas=[_FALLBACK_BETA],
         fallbacks="default",
     ) as stream:
+        async for event in stream:
+            if event.type == "content_block_start" and on_output is not None:
+                on_output()
         return await stream.get_final_message()
 
 

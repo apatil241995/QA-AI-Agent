@@ -7,7 +7,8 @@ suggests fixes. Works on Python, TypeScript and JavaScript.
 You decide what happens to each finding in a web dashboard. Only findings you approve are posted to
 the PR.
 
-**Status:** phase 3 of 5. The evaluation is built. Next: a first score, then several agents.
+**Status:** phase 4 of 5. The evaluation and the team of agents are built and tested with stand-ins
+for Claude. Still to do: the first real scores, which decide whether the team becomes the default.
 
 ## Set up
 
@@ -85,7 +86,7 @@ PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check 
 | `app/github` | Talks to GitHub, parses diffs, writes and posts the review |
 | `app/web` | The dashboard: plain HTML forms, no JavaScript |
 | `app/context` | Checks out the code, indexes definitions and usages, runs linters |
-| `app/agents` | The agent loop, its tools and its prompts |
+| `app/agents` | The agent loop, its tools and prompts, the team and its checker |
 | `app/worker.py` | Takes queued reviews from the database, one at a time |
 | `evals` | Measures the agent on real PRs. Not needed to run the app |
 
@@ -97,6 +98,25 @@ PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check 
   dashboard escapes all text from the PR and the model, and its pages cannot run scripts.
 
 Usages are matched by name and import, not by type, and each one says how it was matched.
+
+### One agent or a team
+
+`REVIEW_MODE` in `.env` decides who reviews. `team` is an experiment until it has beaten `single` in
+the evaluation.
+
+| Mode | Who reviews |
+|---|---|
+| `single` | One agent that looks at everything. The default |
+| `team` | Four reviewers at the same time (correctness, security, performance, effects on other files), then a checker that tries to prove each finding wrong |
+
+- **Same limit.** `MAX_COST_USD` is for the whole review. The reviewers share three quarters of it,
+  and the checker gets the rest.
+- **Shared context.** The reviewers get the same prompt up to their own task. The first one fills the
+  prompt cache, and the others start as soon as its answer begins.
+- **The checker** removes false alarms and duplicates, and sets the severity. When it cannot tell, it
+  keeps the finding with low confidence. What it ruled out, and why, is at the bottom of the review.
+- **Failures.** If a reviewer or the checker fails, the review is `partial` and says what is missing.
+  Findings are never lost because the checker failed.
 
 ## Measure the reviews
 
@@ -112,6 +132,19 @@ bug, because a later PR fixed it and says so. The others are believed to be soun
 .venv/bin/python -m evals save-labels baseline       # add your judgements to the cases
 .venv/bin/python -m evals grade baseline --budget 2  # score again with them
 ```
+
+To find out whether a change is an improvement, run both versions on the same PRs:
+
+```bash
+.venv/bin/python -m evals run one-agent --mode single --repeats 2 --budget 100
+.venv/bin/python -m evals run team --mode team --repeats 2 --budget 100
+.venv/bin/python -m evals compare one-agent team     # free
+```
+
+The second version wins only if it catches more known bugs or reports fewer wrong findings, by more
+than luck explains, and is not worse at the other. With few PRs that takes a big difference: on
+known bugs, at least five that only the second version catches. Judge the new findings of both runs
+with `label` first.
 
 - **Cost.** `--budget` is a hard limit in US dollars: a review starts only if its own cap still fits.
   Start with a few cases (`--only ID ID`) to see what one costs.
