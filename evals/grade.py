@@ -1,6 +1,6 @@
 """Decide which findings are about a problem we already know.
 
-Claude only answers "is this the same problem?". Whether a new finding is right is for a person
+The model only answers "is this the same problem?". Whether a new finding is right is for a person
 to say, because the agent should not mark its own work.
 """
 
@@ -11,15 +11,16 @@ import secrets
 from collections.abc import Callable
 from pathlib import Path
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.loop import Limits, Purse, run_agent
+from app.llm import ModelClient
 from app.models import Finding, Review
 from evals.cases import Case, Known
 from evals.runner import Budget, Run
 
 JUDGE_EFFORT = "medium"
+_JUDGE_MAX_TOKENS = 16_000
 # Far above what one comparison costs. Only held back from the budget while it runs.
 _JUDGE_LIMIT_USD = 0.50
 
@@ -91,12 +92,15 @@ def load_grades(run: Run) -> dict[int, ReviewGrade]:
 async def grade_all(
     run: Run,
     cases: dict[str, Case],
-    connect: Callable[[], AsyncAnthropic],
+    connect: Callable[[], ModelClient],
     budget: Budget,
     *,
     model: str,
+    max_output_tokens: int | None = None,
     parallel: int = 4,
 ) -> None:
+    """`max_output_tokens` lowers the judge's own limit, for models that allow less."""
+    limit = min(_JUDGE_MAX_TOKENS, max_output_tokens or _JUDGE_MAX_TOKENS)
     grades = load_grades(run)
     reviews = await run.reviews()
     slots = asyncio.Semaphore(parallel)
@@ -110,7 +114,9 @@ async def grade_all(
             if not fits:
                 return
             async with connect() as client:
-                new = await _compare(client, review, case, model=model, version=version)
+                new = await _compare(
+                    client, review, case, model=model, version=version, max_tokens=limit
+                )
             budget.spent += new.cost_usd
         # Earlier attempts were paid for too.
         new.cost_usd += current.cost_usd if current else 0.0
@@ -131,7 +137,7 @@ def grade_version(review: Review, case: Case, model: str) -> str:
 
 
 async def _compare(
-    client: AsyncAnthropic, review: Review, case: Case, *, model: str, version: str
+    client: ModelClient, review: Review, case: Case, *, model: str, version: str, max_tokens: int
 ) -> ReviewGrade:
     known = [
         *(("bugs", i, item) for i, item in enumerate(case.bugs)),
@@ -150,7 +156,7 @@ async def _compare(
         content=[{"type": "text", "text": _material(case, known, review.findings)}],
         tools=None,
         output_type=Matches,
-        limits=Limits(max_turns=1, max_output_tokens=16_000, purse=Purse(_JUDGE_LIMIT_USD)),
+        limits=Limits(max_turns=1, max_output_tokens=max_tokens, purse=Purse(_JUDGE_LIMIT_USD)),
     )
     grade = ReviewGrade(version=version, cost_usd=result.usage.cost_usd, error=result.error)
     if result.output is None:

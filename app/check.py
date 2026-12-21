@@ -1,4 +1,6 @@
-"""`python -m app.check`: is everything ready for automatic reviews? Free, and changes nothing."""
+"""`python -m app.check`: can the model be used, and is everything ready for automatic reviews?
+
+Free, and changes nothing."""
 
 import asyncio
 import sys
@@ -10,8 +12,27 @@ from app.api.webhooks import PATH
 from app.config import Settings, get_settings
 from app.github.app import EVENT, PERMISSIONS, GitHubApp
 from app.github.client import GitHubError, PullRequestRef
+from app.llm import ModelClient, ModelError, connect, describe, has_price
+from app.llm.pricing import UNKNOWN
 
 _STRENGTH = ["read", "write", "admin"]
+
+
+async def check_model(settings: Settings, client: ModelClient) -> AsyncIterator[tuple[bool, str]]:
+    """Yields (is it fine, what was checked)."""
+    try:
+        await client.preflight(settings.model)
+    except ModelError as error:
+        yield False, f"Model {settings.model}: {error}"
+    else:
+        yield True, f"Model {describe(settings)} can be used"
+    if not has_price(settings):
+        yield (
+            False,
+            f"No price is known for {settings.model}, so its cost is estimated at "
+            f"${UNKNOWN.input:g} and ${UNKNOWN.output:g} per million tokens in and out, and "
+            "reviews stop early. Set LLM_INPUT_PRICE and LLM_OUTPUT_PRICE.",
+        )
 
 
 async def check(settings: Settings, app: GitHubApp | None) -> AsyncIterator[tuple[bool, str]]:
@@ -54,11 +75,22 @@ async def check(settings: Settings, app: GitHubApp | None) -> AsyncIterator[tupl
 
 async def _main() -> int:
     problems = 0
+
+    def show(fine: bool, text: str) -> None:
+        nonlocal problems
+        print(f"{'ok     ' if fine else 'PROBLEM'}  {text}")
+        problems += not fine
+
     try:
         settings = get_settings()
+        try:
+            async with connect(settings) as client:
+                async for fine, text in check_model(settings, client):
+                    show(fine, text)
+        except ModelError as error:
+            show(False, f"Model {settings.model}: {error}")
         async for fine, text in check(settings, GitHubApp.from_settings(settings)):
-            print(f"{'ok     ' if fine else 'PROBLEM'}  {text}")
-            problems += not fine
+            show(fine, text)
     except ValidationError as error:
         # Not the error itself: it can contain the values of secrets.
         for problem in error.errors():

@@ -1,14 +1,14 @@
 # PR review agent
 
-Reviews GitHub pull requests with Claude. It reads the diff together with the rest of the
-repository, reports bugs, logic errors, security holes, performance problems and quality issues, and
+Reviews GitHub pull requests with Claude, or with a model at OpenAI, Groq, Ollama or NVIDIA. It
+reads the diff together with the rest of the repository, reports bugs, logic errors, security holes, performance problems and quality issues, and
 suggests fixes. Works on Python, TypeScript and JavaScript.
 
 Paste the URL of a PR, or let reviews start by themselves when a PR is opened or updated. Either way,
 you decide what happens to each finding in a web dashboard. Only findings you approve are posted to
 the PR.
 
-**Status:** all five phases are built and tested with stand-ins for Claude and GitHub. Still to do:
+**Status:** all five phases are built and tested with stand-ins for the model providers and GitHub. Still to do:
 the first reviews with the real services, and the first real scores, which decide whether the team of
 agents becomes the default.
 
@@ -23,11 +23,56 @@ npm install --ignore-scripts      # the JavaScript/TypeScript linter
 cp .env.example .env              # then add your GitHub token and a dashboard password
 ```
 
-Give it access to the Claude API, in one of two ways:
+Reviews use Claude unless you choose another model (see below). Give it access to the Claude API,
+in one of two ways:
 
 ```bash
-brew install anthropics/tap/ant && ant auth login   # or set ANTHROPIC_API_KEY in .env
+brew install anthropics/tap/ant && ant auth login   # or set LLM_API_KEY in .env
 ```
+
+### Choose the model
+
+Four settings in `.env` decide which model runs the agents. The same model does every job: the
+reviewers, the checker and the judge in the evaluation.
+
+| Setting | What it is |
+|---|---|
+| `LLM_PROVIDER` | `anthropic` (the default), `openai`, `groq`, `ollama` or `nvidia` |
+| `LLM_MODEL` | The model's name as the provider writes it. For `anthropic` it is `claude-opus-5-5` if unset |
+| `LLM_API_KEY` | Not needed for Ollama. For Claude, `ANTHROPIC_API_KEY` or `ant auth login` also work |
+| `LLM_BASE_URL` | Only if the provider is somewhere else than its usual address, such as Ollama on another computer |
+
+```bash
+# Ollama on this computer: free, and the code never leaves it
+LLM_PROVIDER=ollama
+LLM_MODEL=qwen3
+
+# Groq, OpenAI or NVIDIA: the model's name from the provider's list, and your key
+LLM_PROVIDER=groq
+LLM_MODEL=...
+LLM_API_KEY=...
+LLM_INPUT_PRICE=...      # optional: US dollars per million tokens, from the provider's price list
+LLM_OUTPUT_PRICE=...
+```
+
+`.venv/bin/python -m app.check` then says whether the model can be used. It is free.
+
+- **The model must be able to call tools.** The agents read the code through tools, and models other
+  than Claude also hand in their answer through one. With a model that cannot, the review fails.
+- **Cost.** Claude's prices are built in, and Ollama counts as free. For other models, set
+  `LLM_INPUT_PRICE` and `LLM_OUTPUT_PRICE`. Without them the cost is guessed at $10 and $50 per
+  million tokens, so `MAX_COST_USD` stops reviews early rather than late.
+- **Effort.** `REVIEWER_EFFORT` and `VERIFIER_EFFORT` only apply to Claude. Other models think as
+  much as they do by default.
+- **Output limit.** Unless `MAX_OUTPUT_TOKENS` is set, other providers get no limit and use their
+  own. Set it only within what the model allows.
+- **Ollama** cuts long prompts without saying so when its context window is small, and a PR with
+  its context is long. Start it with a larger one and pull the model first:
+  `OLLAMA_CONTEXT_LENGTH=65536 ollama serve`, then `ollama pull qwen3`.
+- **Quality.** The prompts were written for Claude, and how well other models review has not been
+  measured. Run the evaluation with a model (see [Measure the reviews](#measure-the-reviews)) before
+  you rely on it.
+- **Your code goes to the provider you choose.** Use Ollama if it must stay on your computer.
 
 ## Run
 
@@ -42,7 +87,7 @@ server prints a new password each time it starts.
 2. Approve, edit or reject each finding. A rejection needs a reason, and every decision is kept.
 3. Preview the exact text, then post it.
 
-A review costs money on your Claude account. `MAX_COST_USD` caps each one, and the actual cost is in
+A review costs money at your model provider, except with Ollama. `MAX_COST_USD` caps each one, and the actual cost is in
 the result.
 
 | Status | Meaning |
@@ -87,7 +132,7 @@ commits. Nothing is posted by itself: findings wait for you in the dashboard.
 
 | Rule | Why |
 |---|---|
-| Only repositories in `AUTO_REVIEW_REPOS` | Being installed somewhere is not enough to send code to Claude |
+| Only repositories in `AUTO_REVIEW_REPOS` | Being installed somewhere is not enough to send code to the model provider |
 | Not drafts, and not PRs from forks | Anyone can open a PR from a fork, which would let strangers spend your money |
 | Not updates from Dependabot or Renovate | They come in large numbers and would use up the daily limit |
 | Only while `AUTO_REVIEW_DAILY_COST_USD` has room for a full `MAX_COST_USD` | Limits what 24 hours of automatic reviews can cost |
@@ -159,6 +204,7 @@ PR URL or event -> fetch PR and check it out -> build context -> reviewer agent 
 | `app/web` | The dashboard: plain HTML forms, no JavaScript |
 | `app/context` | Checks out the code, indexes definitions and usages, runs linters |
 | `app/agents` | The agent loop, its tools and prompts, the team and its checker |
+| `app/llm` | Talks to the model: Claude, or OpenAI, Groq, Ollama and NVIDIA through their shared API |
 | `app/worker.py` | Takes queued reviews from the database, one at a time |
 | `app/automatic.py` | The rules for reviews that nobody asked for |
 | `app/api/webhooks.py` | Receives events from GitHub and checks their signature |
@@ -238,11 +284,11 @@ Results are in `data/evals/<name>/report.md`:
 | New findings nobody has judged | They match no label, so a person has to decide. Use `label` |
 | Not scored | Reviews that failed. They are never counted as "found nothing" |
 
-Claude decides only whether a finding describes the same problem as a label. People decide what is a
+The model decides only whether a finding describes the same problem as a label. People decide what is a
 real problem. The report lists the decisions worth checking by hand.
 
 **Add a case:** `python -m evals add PR_URL`, fill in the labels in the new file, then `check`. Use
-recent PRs, because Claude may remember older ones. Private PRs go to `evals/cases/private`, which
+recent PRs, because the model may remember older ones. Private PRs go to `evals/cases/private`, which
 git ignores. `save-labels` without a name turns your own dashboard decisions into cases.
 
 ## Develop

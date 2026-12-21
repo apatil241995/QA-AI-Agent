@@ -5,7 +5,6 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.loop import AgentResult, Limits, OnTurn, run_agent
@@ -13,6 +12,7 @@ from app.agents.prompts import VERIFIER_SYSTEM
 from app.agents.reviewer import CheckedFinding, pull_request_block
 from app.agents.tools import Toolbox
 from app.context.builder import ReviewContext
+from app.llm import ModelClient
 from app.schemas import Confidence, Severity
 
 
@@ -56,7 +56,7 @@ class Settled:
 
 
 async def run_verifier(
-    client: AsyncAnthropic,
+    client: ModelClient,
     context: ReviewContext,
     findings: list[CheckedFinding],
     *,

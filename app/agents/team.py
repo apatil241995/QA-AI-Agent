@@ -8,8 +8,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from anthropic import AsyncAnthropic
-
 from app.agents.loop import AgentResult, Limits, Purse
 from app.agents.prompts import TEAM
 from app.agents.recorder import RunRecorder
@@ -17,6 +15,7 @@ from app.agents.reviewer import CheckedFinding, check_findings, run_reviewer
 from app.agents.verifier import RuledOut, run_verifier, settle
 from app.config import Settings
 from app.context.builder import ReviewContext
+from app.llm import ModelClient
 from app.schemas import ReviewOutput, RunStatus
 
 # The rest is for the verifier, which also gets what the reviewers leave over.
@@ -49,7 +48,7 @@ class Outcome:
 
 @dataclass(frozen=True, slots=True)
 class Job:
-    claude: AsyncAnthropic
+    llm: ModelClient
     context: ReviewContext
     settings: Settings
     recorder: RunRecorder
@@ -138,7 +137,7 @@ async def _run_reviewer(
     return await job.recorder.record(
         role or "reviewer",
         lambda on_turn: run_reviewer(
-            job.claude,
+            job.llm,
             job.context,
             role=role,
             model=job.settings.model,
@@ -161,7 +160,7 @@ async def _verify(job: Job, outcome: Outcome, budget_usd: float) -> None:
     _, result = await job.recorder.record(
         "verifier",
         lambda on_turn: run_verifier(
-            job.claude,
+            job.llm,
             job.context,
             outcome.findings,
             model=job.settings.model,

@@ -159,7 +159,8 @@ def report(run: Run, scores: list[ReviewScore], grades: dict[int, ReviewGrade]) 
     lines = [
         f"# Evaluation run: {run.info.name}",
         "",
-        f"Started {run.info.created_at[:16].replace('T', ' ')} UTC. {config['model']} at "
+        f"Started {run.info.created_at[:16].replace('T', ' ')} UTC. "
+        f"{config.get('provider', 'anthropic')} {config['model']} at "
         f"{config['effort']} effort, {_MODES[config['review_mode']]}, {config['repeats']} "
         f"{'pass' if config['repeats'] == 1 else 'passes'} over "
         f"{len({s.case.id for s in scores})} PRs, code {config['code']}. "

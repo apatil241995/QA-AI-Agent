@@ -8,18 +8,16 @@ import tempfile
 import time
 from pathlib import Path
 
-import anthropic
 import uvicorn
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.agents.loop import NO_CREDENTIALS
-from app.agents.orchestrator import connect_claude
 from app.config import Settings, get_settings
 from app.context.builder import ReviewContext, build_context
 from app.context.workspace import Workspace, WorkspaceError
 from app.db import create_engine, create_session_factory, migrate
 from app.github.client import GitHubClient, GitHubError, PullRequest, PullRequestRef
+from app.llm import ModelError, connect
 from app.main import create_app
 from app.models import Finding, Review
 from evals.cases import CASES_DIR, Case, case_id, describe, load_cases, save_case
@@ -95,7 +93,7 @@ def main() -> None:
                 _label(settings, args.name)
             case "save-labels":
                 asyncio.run(_save_labels(settings, args.name))
-    except (RunError, GitHubError, WorkspaceError, ValueError) as error:
+    except (RunError, GitHubError, WorkspaceError, ModelError, ValueError) as error:
         sys.exit(f"Error: {error}")
 
 
@@ -242,7 +240,7 @@ async def _run(settings: Settings, args: argparse.Namespace) -> None:
             run,
             settings,
             cases,
-            lambda: connect_claude(settings),
+            lambda: connect(settings),
             budget,
             parallel=args.parallel,
             retry_failed=args.retry_failed,
@@ -254,18 +252,21 @@ async def _run(settings: Settings, args: argparse.Namespace) -> None:
 async def _preflight(settings: Settings) -> None:
     """A free call, so that a missing sign-in does not turn into a run full of failures."""
     try:
-        async with connect_claude(settings) as claude:
-            await claude.models.retrieve(settings.model)
-    except (anthropic.CredentialsError, anthropic.AuthenticationError, TypeError) as error:
-        raise RunError(NO_CREDENTIALS) from error
-    except anthropic.AnthropicError as error:
-        raise RunError(f"The Claude API is not usable: {error}") from error
+        async with connect(settings) as client:
+            await client.preflight(settings.model)
+    except ModelError as error:
+        raise RunError(str(error)) from error
 
 
 async def _grade(settings: Settings, name: str, budget: Budget) -> None:
     async with open_run(_folder(settings, name)) as run:
         await grade_all(
-            run, load_cases(), lambda: connect_claude(settings), budget, model=settings.model
+            run,
+            load_cases(),
+            lambda: connect(settings),
+            budget,
+            model=settings.model,
+            max_output_tokens=settings.max_output_tokens,
         )
     await _report(settings, name)
 

@@ -4,13 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from anthropic import AsyncAnthropic
-
 from app.agents.loop import AgentResult, Limits, OnTurn, run_agent
 from app.agents.prompts import REVIEWER_SYSTEM, reviewer_task, settled_findings
 from app.agents.tools import Toolbox
 from app.context.builder import ReviewContext
 from app.context.workspace import WorkspaceError
+from app.llm import ModelClient
 from app.schemas import FindingDraft, ReviewOutput
 
 _SNIPPET_MARGIN = 3
@@ -36,7 +35,7 @@ class CheckedFindings:
 
 
 async def run_reviewer(
-    client: AsyncAnthropic,
+    client: ModelClient,
     context: ReviewContext,
     *,
     model: str,

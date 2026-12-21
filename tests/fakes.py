@@ -1,4 +1,4 @@
-"""Stand-ins for the two outside services. The real SDKs talk to these over a fake transport."""
+"""Stand-ins for the outside services. The real SDKs talk to these over a fake transport."""
 
 import asyncio
 import functools
@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx2
 import jwt
+import openai
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -18,6 +19,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from app.agents.prompts import TEAM, VERIFIER_SYSTEM
 from app.github.app import GitHubApp
 from app.github.client import GitHubClient
+from app.llm.claude import ClaudeClient
+from app.llm.openai_compatible import PRESETS, OpenAICompatibleClient
+from app.llm.pricing import PriceList, price_list
 
 DEFAULT_USAGE = {
     "input_tokens": 100,
@@ -73,11 +77,12 @@ class FakeClaude:
     def __init__(self, *replies: dict | httpx2.Response | Callable[[dict], dict]) -> None:
         self._replies = list(replies)
         self.requests: list[dict] = []
-        self.client = AsyncAnthropic(
+        sdk = AsyncAnthropic(
             api_key="test-key",
             max_retries=0,
             http_client=DefaultAsyncHttpxClient(transport=httpx2.MockTransport(self._handle)),
         )
+        self.client = ClaudeClient(sdk, price_list("anthropic"))
         # The app opens a client for each review and closes it. Here, all reviews share this one.
         self.client.close = self._stay_open
 
@@ -127,6 +132,103 @@ def role_of(body: dict) -> str:
         return "verifier"
     task = body["messages"][0]["content"][1]["text"]
     return next((role for role, focus in TEAM.items() if focus in task), "reviewer")
+
+
+def call(name: str, arguments: Any, call_id: str = "call_1") -> dict:
+    """A tool call in an OpenAI chat completion. String arguments are sent as they are."""
+    text = arguments if isinstance(arguments, str) else json.dumps(arguments)
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": text}}
+
+
+def completion(
+    content: str | None = None,
+    *calls: dict,
+    finish: str = "stop",
+    model: str = "llama-3.3-70b-versatile",
+    usage: dict | None = None,
+    refusal: str | None = None,
+) -> dict:
+    return {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": finish,
+                "message": {
+                    "role": "assistant",
+                    "content": content,
+                    "refusal": refusal,
+                    "tool_calls": list(calls) or None,
+                },
+            }
+        ],
+        "usage": usage or {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+    }
+
+
+def final(findings: Iterable[dict] = (), summary: str = "A summary.", **extra: Any) -> dict:
+    """A reviewer's final answer, through the final_answer tool."""
+    arguments = {"summary": summary, "findings": list(findings)}
+    return completion(
+        None, call("final_answer", arguments, "call_end"), finish="tool_calls", **extra
+    )
+
+
+class FakeOpenAI:
+    """An OpenAI-compatible provider that plays back scripted completions."""
+
+    def __init__(
+        self,
+        *replies: dict | httpx2.Response | Callable[[dict], dict],
+        provider: str = "groq",
+        max_output_tokens: int | None = None,
+        prices: PriceList | None = None,
+        models: list[str] | None = None,
+    ) -> None:
+        self._replies = list(replies)
+        self.requests: list[dict] = []
+        # What GET /models lists. None: the provider has no list.
+        self.models = models
+        sdk = openai.AsyncOpenAI(
+            api_key="test-key",
+            base_url=PRESETS[provider].base_url,
+            max_retries=0,
+            http_client=openai.DefaultAsyncHttpxClient(
+                transport=httpx2.MockTransport(self._handle)
+            ),
+        )
+        self.client = OpenAICompatibleClient(
+            provider,
+            sdk,
+            prices or price_list(provider),
+            max_output_tokens=max_output_tokens,
+        )
+        self.client.close = self._stay_open
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/models"):
+            if self.models is None:
+                return httpx2.Response(404, json={"error": {"message": "Not found"}})
+            data = [
+                {"id": name, "object": "model", "created": 0, "owned_by": "x"}
+                for name in self.models
+            ]
+            return httpx2.Response(200, json={"object": "list", "data": data})
+        assert request.url.path.endswith("/chat/completions")
+        body = json.loads(request.content)
+        self.requests.append(body)
+        item = self._replies.pop(0)
+        if callable(item):
+            item = item(body)
+        if isinstance(item, httpx2.Response):
+            return item
+        return httpx2.Response(200, json=item)
+
+    async def _stay_open(self) -> None:
+        pass
 
 
 def rulings(*items: tuple) -> dict:

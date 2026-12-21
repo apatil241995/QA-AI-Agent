@@ -20,7 +20,16 @@ from app.models import AgentRun, Base, Review
 from app.schemas import ReviewStatus
 from app.worker import Worker
 from tests.conftest import PASSWORD, PY_BASE, PY_HEAD
-from tests.fakes import FakeClaude, FakeGitHub, GitRepo, answer, finding, reply, tool_use
+from tests.fakes import (
+    FakeClaude,
+    FakeGitHub,
+    FakeOpenAI,
+    GitRepo,
+    answer,
+    finding,
+    reply,
+    tool_use,
+)
 
 URL = "https://github.com/octo/app/pull/7"
 TOKEN = {"authorization": f"Bearer {PASSWORD}"}
@@ -35,9 +44,9 @@ def github(repo: GitRepo, monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
 
 @contextlib.asynccontextmanager
 async def serve(
-    settings: Settings, github: FakeGitHub, claude: FakeClaude
+    settings: Settings, github: FakeGitHub, claude: FakeClaude | FakeOpenAI
 ) -> AsyncIterator[httpx2.AsyncClient]:
-    app = create_app(settings, github=github.client, anthropic=claude.client)
+    app = create_app(settings, github=github.client, llm=claude.client)
     async with (
         app.router.lifespan_context(app),
         httpx2.AsyncClient(
@@ -171,7 +180,7 @@ async def test_same_pr_is_not_queued_twice(settings: Settings, github: FakeGitHu
         async def run(self, review_id: int) -> None:
             await release.wait()
 
-    app = create_app(settings, github=github.client, anthropic=FakeClaude().client)
+    app = create_app(settings, github=github.client, llm=FakeClaude().client)
     async with app.router.lifespan_context(app):
         app.state.worker._orchestrator = SlowOrchestrator()
         async with httpx2.AsyncClient(

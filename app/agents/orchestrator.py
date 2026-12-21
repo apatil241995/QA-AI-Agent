@@ -5,11 +5,9 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from anthropic import AsyncAnthropic, CredentialsError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.agents.loop import NO_CREDENTIALS
 from app.agents.recorder import RunRecorder
 from app.agents.team import Job, Outcome, review_alone, review_as_team
 from app.automatic import reason_to_hold, same_pull
@@ -18,6 +16,7 @@ from app.context.builder import ReviewContext, SettledFinding, build_context
 from app.context.workspace import Workspace, WorkspaceError
 from app.db import SessionFactory
 from app.github.client import GitHubError, PullRequestRef, PullSource
+from app.llm import ModelClient, ModelError
 from app.models import Finding, Review, utcnow
 from app.schemas import FindingStatus, ReviewStatus
 
@@ -26,20 +25,13 @@ logger = logging.getLogger(__name__)
 _MAX_SETTLED = 50
 
 
-def connect_claude(settings: Settings) -> AsyncAnthropic:
-    """Raises CredentialsError if a sign-in exists but cannot be used."""
-    key = settings.anthropic_api_key
-    # A review is many calls in a row, so a short overload should not throw it away.
-    return AsyncAnthropic(api_key=key.get_secret_value() if key else None, max_retries=5)
-
-
 class Orchestrator:
     def __init__(
         self,
         settings: Settings,
         sessions: SessionFactory,
         github: PullSource,
-        connect_claude: Callable[[], AsyncAnthropic],
+        connect: Callable[[], ModelClient],
         *,
         recall_decisions: bool = True,
     ) -> None:
@@ -48,23 +40,21 @@ class Orchestrator:
         self._settings = settings
         self._sessions = sessions
         self._github = github
-        self._connect_claude = connect_claude
+        self._connect = connect
         self._recall_decisions = recall_decisions
 
     async def run(self, review_id: int) -> None:
         try:
             # Connect first: without credentials there is no point in fetching anything.
-            async with self._connect_claude() as claude:
-                await self._run(review_id, claude)
-        except CredentialsError:
-            await self._fail(review_id, NO_CREDENTIALS)
-        except (GitHubError, WorkspaceError) as error:
+            async with self._connect() as llm:
+                await self._run(review_id, llm)
+        except (GitHubError, WorkspaceError, ModelError) as error:
             await self._fail(review_id, str(error))
         except Exception:
             logger.exception("Review %s failed", review_id)
             await self._fail(review_id, "Internal error. The server log has the details.")
 
-    async def _run(self, review_id: int, claude: AsyncAnthropic) -> None:
+    async def _run(self, review_id: int, llm: ModelClient) -> None:
         settings = self._settings
         async with self._sessions() as session:
             review = await session.get_one(Review, review_id)
@@ -106,12 +96,10 @@ class Orchestrator:
                 return
             if self._recall_decisions:
                 context.settled = await self._settled_findings(ref)
-            outcome = await self._review(review_id, context, claude)
+            outcome = await self._review(review_id, context, llm)
             await self._store(review_id, context, outcome)
 
-    async def _review(
-        self, review_id: int, context: ReviewContext, claude: AsyncAnthropic
-    ) -> Outcome:
+    async def _review(self, review_id: int, context: ReviewContext, llm: ModelClient) -> Outcome:
         settings = self._settings
         recorder = RunRecorder(self._sessions, review_id, settings.model)
         # Earlier attempts count too, so restarts cannot spend past the limit.
@@ -122,7 +110,7 @@ class Orchestrator:
         async def show(stage: str) -> None:
             await self._update(review_id, stage=stage)
 
-        job = Job(claude, context, settings, recorder, budget, on_stage=show)
+        job = Job(llm, context, settings, recorder, budget, on_stage=show)
         return await (review_as_team(job) if settings.review_mode == "team" else review_alone(job))
 
     async def _settled_findings(self, ref: PullRequestRef) -> list[SettledFinding]:

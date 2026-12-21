@@ -11,7 +11,6 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from anthropic import AsyncAnthropic
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import selectinload
@@ -20,6 +19,7 @@ from app.agents.orchestrator import Orchestrator
 from app.config import PROJECT_ROOT, Settings
 from app.db import SessionFactory, create_engine, create_session_factory, migrate
 from app.github.client import PullRequest, PullRequestRef
+from app.llm import ModelClient
 from app.models import AgentRun, Finding, Review, utcnow
 from app.schemas import ReviewStatus, RunStatus
 from app.worker import Worker
@@ -37,7 +37,7 @@ class RunItem(BaseModel):
 class RunInfo(BaseModel):
     name: str
     created_at: str
-    config: dict[str, str | int | float]
+    config: dict[str, str | int | float | None]
     items: list[RunItem]
 
 
@@ -107,9 +107,10 @@ class Budget:
         return self.spent + self._held + amount <= self.limit + 1e-9
 
 
-def run_config(settings: Settings) -> dict[str, str | int | float]:
+def run_config(settings: Settings) -> dict[str, str | int | float | None]:
     """What must stay the same for the results of one run to belong together."""
     return {
+        "provider": settings.llm_provider,
         "model": settings.model,
         "review_mode": settings.review_mode,
         "effort": settings.reviewer_effort,
@@ -127,7 +128,12 @@ def run_config(settings: Settings) -> dict[str, str | int | float]:
 def _code_version() -> str:
     """Changes whenever the code or prompts that shape a review change."""
     app = PROJECT_ROOT / "app"
-    files = [*app.glob("agents/*.py"), *app.glob("context/**/*"), app / "github/diff.py"]
+    files = [
+        *app.glob("agents/*.py"),
+        *app.glob("llm/*.py"),
+        *app.glob("context/**/*"),
+        app / "github/diff.py",
+    ]
     digest = hashlib.sha256()
     for path in sorted([*files, app / "schemas.py"]):
         if path.is_file() and path.suffix != ".pyc":
@@ -192,7 +198,7 @@ async def review_all(
     run: Run,
     settings: Settings,
     cases: list[Case],
-    connect: Callable[[], AsyncAnthropic],
+    connect: Callable[[], ModelClient],
     budget: Budget,
     *,
     parallel: int,

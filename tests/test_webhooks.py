@@ -98,8 +98,8 @@ async def serve(
     labelling: str | None = None,
 ) -> AsyncIterator[Server]:
     """With `working` off, reviews stay in the queue, so a test can look at it."""
-    anthropic = (claude or FakeClaude()).client
-    app = create_app(settings, github=github.client, anthropic=anthropic, labelling=labelling)
+    llm = (claude or FakeClaude()).client
+    app = create_app(settings, github=github.client, llm=llm, labelling=labelling)
     with pytest.MonkeyPatch.context() as patch:
         if not working:
             patch.setattr(Worker, "run_forever", Worker.recover)
