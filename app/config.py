@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     # Leave unset to use the `ant auth login` sign-in or the process environment.
     anthropic_api_key: SecretStr | None = None
+
+    # Protects the dashboard and the API. A random one is made at each start if this is unset.
+    app_password: SecretStr | None = Field(default=None, min_length=8)
 
     data_dir: Path = PROJECT_ROOT / "data"
     database_url: str | None = None

@@ -4,8 +4,10 @@ Reviews GitHub pull requests with Claude. It reads the diff together with the re
 repository, reports bugs, logic errors, security holes, performance problems and quality issues, and
 suggests fixes. Works on Python, TypeScript and JavaScript.
 
-**Status:** phase 1 of 5. Submit a PR URL and get structured findings through the API. Nothing is
-posted to GitHub yet. Next: a dashboard to approve findings and post them.
+You decide what happens to each finding in a web dashboard. Only findings you approve are posted to
+the PR.
+
+**Status:** phase 2 of 5. Next: measuring how good the reviews are on real PRs.
 
 ## Set up
 
@@ -15,7 +17,7 @@ Needs Python 3.12 or newer, Node 20.19 or newer, and git.
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 npm install --ignore-scripts      # the JavaScript/TypeScript linter
-cp .env.example .env              # then add your GitHub token
+cp .env.example .env              # then add your GitHub token and a dashboard password
 ```
 
 Give it access to the Claude API, in one of two ways:
@@ -30,13 +32,12 @@ brew install anthropics/tap/ant && ant auth login   # or set ANTHROPIC_API_KEY i
 .venv/bin/uvicorn app.main:app
 ```
 
-```bash
-curl -s localhost:8000/api/reviews -H 'content-type: application/json' \
-  -d '{"pr_url": "https://github.com/owner/repo/pull/123"}'
-curl -s localhost:8000/api/reviews/1 | python3 -m json.tool
-```
+Open http://localhost:8000 and sign in with `APP_PASSWORD` from `.env`. If you left it empty, the
+server prints a new password each time it starts.
 
-Or use the forms at http://localhost:8000/docs.
+1. Paste the URL of a pull request.
+2. Approve, edit or reject each finding. A rejection needs a reason, and every decision is kept.
+3. Preview the exact text, then post it.
 
 A review costs money on your Claude account. `MAX_COST_USD` caps each one, and the actual cost is in
 the result.
@@ -47,15 +48,42 @@ the result.
 | `partial` | The findings are usable, but something was left out. See `coverage.incomplete`. |
 | `failed` | There is no result. See `error`. |
 
+### What gets posted
+
+- One GitHub review, as a comment from the account that owns your token. It never approves or blocks
+  the PR.
+- Findings on changed lines become inline comments. The others go in the summary.
+- A review can be posted once. After that its findings are locked.
+- If the PR has new commits since the review, posting is refused. Review the PR again.
+- If GitHub does not answer, the review is marked `unconfirmed`. Trying again first looks for the
+  review on the PR, and posts only if it is not there.
+
+### API
+
+The same steps work without the dashboard. Every `/api` request needs the password as a bearer token.
+
+```bash
+export APP_PASSWORD=...   # the one from .env
+alias agent='curl -s -H "Authorization: Bearer $APP_PASSWORD" -H "content-type: application/json"'
+agent localhost:8000/api/reviews -d '{"pr_url": "https://github.com/owner/repo/pull/123"}'
+agent localhost:8000/api/reviews/1
+agent -X PATCH localhost:8000/api/findings/1 -d '{"status": "approved"}'
+agent -X POST localhost:8000/api/reviews/1/publish     # posts to GitHub
+```
+
+All fields are described at http://localhost:8000/docs.
+
 ## How it works
 
 ```
-PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check findings -> database
+PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check findings
+       -> you decide in the dashboard -> post to the PR
 ```
 
 | Folder | What it does |
 |---|---|
-| `app/github` | Talks to GitHub and parses diffs |
+| `app/github` | Talks to GitHub, parses diffs, writes and posts the review |
+| `app/web` | The dashboard: plain HTML forms, no JavaScript |
 | `app/context` | Checks out the code, indexes definitions and usages, runs linters |
 | `app/agents` | The agent loop, its tools and its prompts |
 | `app/worker.py` | Takes queued reviews from the database, one at a time |
@@ -64,7 +92,8 @@ PR URL -> fetch PR and check it out -> build context -> reviewer agent -> check 
   starts with the callers of every changed function.
 - **Tools.** The agent can read files before and after the PR, search, and look up definitions and
   usages. It cannot write, run code or use the network.
-- **Untrusted code.** Nothing from the PR is executed, and linters ignore its config files.
+- **Untrusted code.** Nothing from the PR is executed, and linters ignore its config files. The
+  dashboard escapes all text from the PR and the model, and its pages cannot run scripts.
 
 Usages are matched by name and import, not by type, and each one says how it was matched.
 

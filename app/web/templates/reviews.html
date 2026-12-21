@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Reviews</h1>
+<form class="submit" method="post" action="/reviews">
+  {% include "_csrf.html" %}
+  <label for="pr_url">Pull request URL</label>
+  <div class="row">
+    <input id="pr_url" name="pr_url" type="url" required placeholder="https://github.com/owner/repo/pull/123">
+    <button class="primary">Review</button>
+  </div>
+</form>
+{% if reviews %}
+<ul class="reviews">
+  {% for review in reviews %}
+  {% set count = counts[review.id] %}
+  <li>
+    <a href="/reviews/{{ review.id }}">
+      <strong>{{ review.title or "Pull request " ~ review.pr_number }}</strong>
+      <span class="meta">{{ review.owner }}/{{ review.repo }} #{{ review.pr_number }} · {{ review.created_at.strftime("%d %b %Y, %H:%M") }} UTC</span>
+    </a>
+    <span class="state">
+      {% if review.publish_status == "posted" %}<span class="badge good">Posted</span>
+      {% elif review.publish_status == "posting" %}<span class="badge">Posting</span>
+      {% elif review.publish_status == "unconfirmed" %}<span class="badge warn">Check posting</span>
+      {% elif review.status in ("queued", "running") %}<span class="badge">{{ review.stage or "Queued" }}</span>
+      {% elif review.status == "failed" %}<span class="badge bad">Failed</span>
+      {% elif count.pending %}<span class="badge todo">{{ count.pending }} to decide</span>
+      {% elif count.approved %}<span class="badge todo">Ready to post</span>
+      {% else %}<span class="badge">{{ "All rejected" if count else "No findings" }}</span>{% endif %}
+      {% if review.status == "partial" %}<span class="badge warn">Partial</span>{% endif %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% if older %}<p><a href="/?before={{ older }}">Older reviews</a></p>{% endif %}
+{% else %}
+<p class="empty">No reviews yet. Paste the URL of a GitHub pull request to start one.</p>
+{% endif %}
+{% endblock %}

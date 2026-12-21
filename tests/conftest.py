@@ -9,6 +9,8 @@ from app.context.workspace import Workspace
 from app.github.client import PullRequest, PullRequestRef
 from tests.fakes import GitRepo
 
+PASSWORD = "test-password"
+
 PY_BASE = {
     "app/__init__.py": "",
     "app/users.py": (
@@ -67,7 +69,7 @@ TS_HEAD = {
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(_env_file=None, data_dir=tmp_path / "data")
+    return Settings(_env_file=None, data_dir=tmp_path / "data", app_password=PASSWORD)
 
 
 @pytest.fixture

@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}{{ review.title or "Review " ~ review.id }}{% endblock %}
+{% block main %}
+{% set locked = review.publish_status is not none %}
+<h1>{{ review.title or "Pull request " ~ review.pr_number }}</h1>
+<p class="meta">
+  <a href="{{ review.pr_url }}" rel="noreferrer">{{ review.owner }}/{{ review.repo }} #{{ review.pr_number }}</a>
+  {% if review.head_sha %}· commit <code>{{ review.head_sha[:10] }}</code>{% endif %}
+  {% if review.agent_runs %}· ${{ "%.2f"|format(review.cost_usd) }}{% endif %}
+</p>
+
+{% if active %}
+<p class="notice info">{{ review.stage or "Waiting in the queue" }}. This page refreshes by itself.</p>
+{% elif review.status == "failed" %}
+<p class="notice error">The review failed. {{ review.error }}</p>
+{% endif %}
+
+{% if review.summary %}<p class="summary">{{ review.summary }}</p>{% endif %}
+
+{% set coverage = review.coverage or {} %}
+{% if coverage.incomplete %}
+<div class="notice warn">
+  <strong>Part of this PR was not reviewed</strong>
+  <ul>{% for reason in coverage.incomplete %}<li>{{ reason }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if review.publish_status == "posted" %}
+<p class="notice good">Posted. <a href="{{ review.github_review_url }}" rel="noreferrer">See it on GitHub</a>{% if review.publish_message %}. {{ review.publish_message }}{% endif %}</p>
+{% elif review.publish_status == "posting" %}
+<p class="notice info">Posting to GitHub.</p>
+{% elif review.publish_status == "unconfirmed" %}
+<div class="notice warn">
+  <p>{{ review.publish_message }} Try again: it first looks for the review on GitHub, and posts only if it is not there.</p>
+  <form method="post" action="/reviews/{{ review.id }}/publish">{% include "_csrf.html" %}<button class="primary">Check GitHub and finish posting</button></form>
+</div>
+{% elif review.publish_message %}
+<p class="notice error">{{ review.publish_message }}</p>
+{% endif %}
+
+{% if findings %}
+<section class="progress" aria-label="Progress">
+  <p>
+    {% if locked %}{{ counts.published ~ " posted" if review.publish_status == "posted" else counts.approved ~ " approved" }}, {{ counts.rejected }} rejected
+    {% else %}<strong>{{ counts.pending }}</strong> to decide, <strong>{{ counts.approved }}</strong> approved, <strong>{{ counts.rejected }}</strong> rejected{% endif %}
+  </p>
+  {% if not locked %}
+    {% if not_ready %}<p class="hint">{{ not_ready }}{% if counts.pending %} A review can only be posted once.{% endif %}</p>
+    {% else %}<a class="button primary" href="/reviews/{{ review.id }}/publish">Preview and post</a>{% endif %}
+  {% endif %}
+</section>
+
+{% for finding in findings %}
+{% set last = finding.decisions[-1] if finding.decisions else none %}
+<article class="finding {{ finding.status }}" id="finding-{{ finding.id }}">
+  <header>
+    <span class="severity {{ finding.severity }}">{{ finding.severity|capitalize }}</span>
+    <h2>{{ finding.title }}</h2>
+    {% if finding.status != "pending" %}<span class="badge {{ 'good' if finding.status != 'rejected' else '' }}">{{ "Posted" if finding.status == "published" else finding.status|capitalize }}</span>{% endif %}
+  </header>
+  <p class="meta">{{ finding.category|capitalize }} · {{ finding.confidence }} confidence · <code>{{ finding.path }}:{{ finding.start_line }}{% if finding.end_line > finding.start_line %}-{{ finding.end_line }}{% endif %}</code>{% if not finding.in_diff %} · outside the changed lines{% endif %}</p>
+  {% if finding.status == "rejected" and last %}
+  <p class="meta">{{ reject_labels.get(last.reject_reason, "") }}{% if last.note %}: {{ last.note }}{% endif %}</p>
+  {% endif %}
+  <p class="text">{{ finding.explanation }}</p>
+  <pre class="code" tabindex="0">{% for number, code, affected in finding|snippet_lines %}<span class="line{{ ' affected' if affected }}"><span class="number">{{ number }}</span>{{ code }}
+</span>{% endfor %}</pre>
+  {% if finding.suggested_fix %}<h3>Suggested fix</h3><p class="text">{{ finding.suggested_fix }}</p>{% endif %}
+  {% if finding.replacement_code is not none %}
+  <pre class="code replacement" tabindex="0">{{ finding.replacement_code or "(delete these lines)" }}</pre>
+  {% endif %}
+  {% if finding.evidence %}<details><summary>Evidence</summary><p class="text">{{ finding.evidence }}</p></details>{% endif %}
+
+  {% if not locked %}
+  <div class="actions">
+    {% if finding.status != "approved" %}
+    <form method="post" action="/findings/{{ finding.id }}/decision">
+      {% include "_csrf.html" %}<button class="primary" name="decision" value="approved">Approve</button>
+    </form>
+    {% endif %}
+    {% if finding.status != "pending" %}
+    <form method="post" action="/findings/{{ finding.id }}/decision">
+      {% include "_csrf.html" %}<button name="decision" value="pending">Undo</button>
+    </form>
+    {% endif %}
+    {% if finding.status != "rejected" %}
+    <details class="panel">
+      <summary class="button">Reject</summary>
+      <form method="post" action="/findings/{{ finding.id }}/decision">
+        {% include "_csrf.html" %}
+        <label for="reason-{{ finding.id }}">Why?</label>
+        <select id="reason-{{ finding.id }}" name="reject_reason" required>
+          <option value="">Choose a reason</option>
+          {% for value, label in reject_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="note-{{ finding.id }}">Note (optional)</label>
+        <input id="note-{{ finding.id }}" name="note" maxlength="2000">
+        <button class="danger" name="decision" value="rejected">Reject finding</button>
+      </form>
+    </details>
+    {% endif %}
+    <details class="panel">
+      <summary class="button">Edit</summary>
+      <form method="post" action="/findings/{{ finding.id }}/edit">
+        {% include "_csrf.html" %}
+        <label for="title-{{ finding.id }}">Title</label>
+        <input id="title-{{ finding.id }}" name="title" value="{{ finding.title }}" required maxlength="300">
+        <div class="row">
+          <div>
+            <label for="severity-{{ finding.id }}">Severity</label>
+            <select id="severity-{{ finding.id }}" name="severity">{% for value in severities %}<option value="{{ value }}"{{ " selected" if value == finding.severity }}>{{ value|capitalize }}</option>{% endfor %}</select>
+          </div>
+          <div>
+            <label for="category-{{ finding.id }}">Category</label>
+            <select id="category-{{ finding.id }}" name="category">{% for value in categories %}<option value="{{ value }}"{{ " selected" if value == finding.category }}>{{ value|capitalize }}</option>{% endfor %}</select>
+          </div>
+        </div>
+        <label for="explanation-{{ finding.id }}">Explanation</label>
+        <textarea id="explanation-{{ finding.id }}" name="explanation" rows="5" required maxlength="10000">
+{{ finding.explanation }}</textarea>
+        <label for="fix-{{ finding.id }}">Suggested fix</label>
+        <textarea id="fix-{{ finding.id }}" name="suggested_fix" rows="3" maxlength="10000">
+{{ finding.suggested_fix }}</textarea>
+        <label for="code-{{ finding.id }}">Replacement code for {{ "line " ~ finding.start_line if finding.start_line == finding.end_line else "lines " ~ finding.start_line ~ " to " ~ finding.end_line }} (optional)</label>
+        <textarea class="mono" id="code-{{ finding.id }}" name="replacement_code" rows="4" spellcheck="false" maxlength="20000">
+{{ finding.replacement_code or "" }}</textarea>
+        <label class="check"><input type="checkbox" name="delete_if_empty" value="true"{{ " checked" if finding.replacement_code == "" }}> If that is empty, suggest deleting the code</label>
+        <label for="evidence-{{ finding.id }}">Evidence</label>
+        <textarea id="evidence-{{ finding.id }}" name="evidence" rows="3" maxlength="10000">
+{{ finding.evidence }}</textarea>
+        <button class="primary">Save and approve</button>
+      </form>
+    </details>
+  </div>
+  {% endif %}
+</article>
+{% endfor %}
+{% elif review.status in ("completed", "partial") %}
+<p class="empty">No findings.</p>
+{% endif %}
+
+{% if not active %}
+<section class="after">
+  <form method="post" action="/reviews">
+    {% include "_csrf.html" %}<input type="hidden" name="pr_url" value="{{ review.pr_url }}">
+    <button>Review this PR again</button>
+  </form>
+  {% if coverage %}
+  <details>
+    <summary>What was checked</summary>
+    <ul>
+      <li>{{ coverage.reviewed_files|length }} files reviewed{% if coverage.reviewed_files %}: {{ coverage.reviewed_files|join(", ") }}{% endif %}</li>
+      {% for file in coverage.skipped_files %}<li>Skipped {{ file.path }} ({{ file.reason }})</li>{% endfor %}
+      {% for name, reason in coverage.linter_failures.items() %}<li>The {{ name }} linter did not run: {{ reason }}</li>{% endfor %}
+      {% for item in coverage.dropped_findings %}<li>Dropped a finding that pointed at missing code. {{ item }}</li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

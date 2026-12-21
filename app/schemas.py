@@ -2,8 +2,9 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Category(StrEnum):
@@ -51,6 +52,24 @@ class FindingStatus(StrEnum):
     PUBLISHED = "published"
 
 
+class PublishStatus(StrEnum):
+    """How far posting to GitHub got. A review that was never posted has none of these."""
+
+    POSTING = "posting"
+    # A request was sent, but it is not known whether GitHub accepted it.
+    UNCONFIRMED = "unconfirmed"
+    POSTED = "posted"
+
+
+class RejectReason(StrEnum):
+    FALSE_POSITIVE = "false_positive"
+    NOT_FROM_THIS_PR = "not_from_this_pr"
+    INTENDED = "intended"
+    TOO_MINOR = "too_minor"
+    DUPLICATE = "duplicate"
+    OTHER = "other"
+
+
 class FindingDraft(BaseModel):
     """One problem, as reported by a reviewer agent."""
 
@@ -93,6 +112,45 @@ class CreateReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pr_url: str = Field(examples=["https://github.com/owner/repo/pull/123"])
+
+
+class FindingUpdate(BaseModel):
+    """A person's decision on a finding. Fields that are left out stay as they are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: (
+        Literal[FindingStatus.PENDING, FindingStatus.APPROVED, FindingStatus.REJECTED] | None
+    ) = None
+    reject_reason: RejectReason | None = None
+    note: str | None = Field(None, max_length=2_000)
+
+    title: str | None = Field(None, min_length=1, max_length=300)
+    category: Category | None = None
+    severity: Severity | None = None
+    explanation: str | None = Field(None, min_length=1, max_length=10_000)
+    evidence: str | None = Field(None, max_length=10_000)
+    suggested_fix: str | None = Field(None, max_length=10_000)
+    replacement_code: str | None = Field(
+        None, max_length=20_000, description="Send null to remove it."
+    )
+
+    @model_validator(mode="after")
+    def _reason_belongs_to_a_rejection(self) -> Self:
+        if (self.status is FindingStatus.REJECTED) != (self.reject_reason is not None):
+            raise ValueError("Give reject_reason when the status is rejected, and only then.")
+        return self
+
+    def edits(self) -> dict[str, str | None]:
+        """The content fields to change, with their new values."""
+        sent = self.model_dump(
+            mode="json", exclude_unset=True, exclude={"status", "reject_reason", "note"}
+        )
+        return {
+            name: value
+            for name, value in sent.items()
+            if value is not None or name == "replacement_code"
+        }
 
 
 class FindingOut(BaseModel):
@@ -151,5 +209,12 @@ class ReviewOut(ReviewSummaryOut):
     summary: str | None
     coverage: dict | None
     cost_usd: float
+    publish_status: PublishStatus | None
+    publish_message: str | None
+    github_review_url: str | None
     findings: list[FindingOut]
     agent_runs: list[AgentRunOut]
+
+
+class PublishOut(BaseModel):
+    github_review_url: str

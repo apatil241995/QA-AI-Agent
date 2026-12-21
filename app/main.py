@@ -1,19 +1,32 @@
 import asyncio
 import contextlib
+import logging
+import secrets
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 from anthropic import AsyncAnthropic
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.agents.orchestrator import Orchestrator
-from app.api import reviews
+from app.api import findings, reviews
 from app.api.deps import SessionDep
+from app.auth import Auth, LoginRequired
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory, migrate
 from app.github.client import GitHubClient
+from app.github.publisher import Publisher
+from app.services import NotFoundError
+from app.web import routes as web
+from app.web.security import SecurityHeaders
 from app.worker import Worker
+
+# Uvicorn shows this logger's messages in the terminal.
+logger = logging.getLogger("uvicorn.error")
 
 
 def create_app(
@@ -23,6 +36,8 @@ def create_app(
     anthropic: AsyncAnthropic | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    generated = None if settings.app_password else secrets.token_urlsafe(16)
+    password = generated or settings.app_password.get_secret_value()
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -35,12 +50,16 @@ def create_app(
         engine = create_engine(settings.resolved_database_url)
         await migrate(engine)
         sessions = create_session_factory(engine)
-        orchestrator = Orchestrator(
-            settings, sessions, github or GitHubClient(token), connect_claude
-        )
+        github_client = github or GitHubClient(token)
+        publisher = Publisher(sessions, github_client)
+        await publisher.recover()
+        orchestrator = Orchestrator(settings, sessions, github_client, connect_claude)
         worker = Worker(sessions, orchestrator)
         app.state.sessions = sessions
         app.state.worker = worker
+        app.state.publisher = publisher
+        if generated:
+            logger.warning("APP_PASSWORD is not set. Password for this run: %s", generated)
         task = asyncio.create_task(worker.run_forever())
         try:
             yield
@@ -54,7 +73,25 @@ def create_app(
     app = FastAPI(title="PR review agent", lifespan=lifespan)
     # Stops other websites from reaching this local server through DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    app.add_middleware(SecurityHeaders)
+    app.state.auth = Auth(password)
     app.include_router(reviews.router)
+    app.include_router(findings.router)
+    app.include_router(web.router)
+    static = Path(web.__file__).parent / "static"
+    app.mount("/static", StaticFiles(directory=static), name="static")
+
+    @app.exception_handler(LoginRequired)
+    async def to_login(_request: Request, _error: LoginRequired) -> Response:
+        return RedirectResponse("/login", 303)
+
+    @app.exception_handler(NotFoundError)
+    async def not_found(request: Request, error: NotFoundError) -> Response:
+        if request.method != "GET":
+            return JSONResponse({"detail": str(error)}, 404)
+        return web.templates.TemplateResponse(
+            request, "error.html", {"message": str(error)}, status_code=404
+        )
 
     @app.get("/healthz", tags=["health"])
     async def health(session: SessionDep) -> dict[str, str]:

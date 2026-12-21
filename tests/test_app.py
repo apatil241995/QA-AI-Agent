@@ -19,10 +19,11 @@ from app.main import create_app
 from app.models import AgentRun, Base, Review
 from app.schemas import ReviewStatus
 from app.worker import Worker
-from tests.conftest import PY_BASE, PY_HEAD
+from tests.conftest import PASSWORD, PY_BASE, PY_HEAD
 from tests.fakes import FakeClaude, FakeGitHub, GitRepo, answer, finding, reply, tool_use
 
 URL = "https://github.com/octo/app/pull/7"
+TOKEN = {"authorization": f"Bearer {PASSWORD}"}
 
 
 @pytest.fixture
@@ -40,7 +41,7 @@ async def serve(
     async with (
         app.router.lifespan_context(app),
         httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app), base_url="http://localhost"
+            transport=httpx2.ASGITransport(app), base_url="http://localhost", headers=TOKEN
         ) as client,
     ):
         yield client
@@ -138,7 +139,7 @@ async def test_missing_claude_credentials_fail_the_review_and_not_the_server(
     async with (
         app.router.lifespan_context(app),
         httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app), base_url="http://localhost"
+            transport=httpx2.ASGITransport(app), base_url="http://localhost", headers=TOKEN
         ) as client,
     ):
         created = await client.post("/api/reviews", json={"pr_url": URL})
@@ -174,7 +175,7 @@ async def test_same_pr_is_not_queued_twice(settings: Settings, github: FakeGitHu
     async with app.router.lifespan_context(app):
         app.state.worker._orchestrator = SlowOrchestrator()
         async with httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app), base_url="http://localhost"
+            transport=httpx2.ASGITransport(app), base_url="http://localhost", headers=TOKEN
         ) as client:
             first = await client.post("/api/reviews", json={"pr_url": URL})
             second = await client.post("/api/reviews", json={"pr_url": f"{URL}/files"})

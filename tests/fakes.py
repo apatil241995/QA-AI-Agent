@@ -137,6 +137,10 @@ class FakeGitHub:
         }
         self.merge_base = merge_base or base
         self.status = 200
+        # Reviews on the PR, as GitHub stores them.
+        self.posted: list[dict] = []
+        # What happens to posts, in order. The default is to accept them.
+        self.post_outcomes: list[str] = []
         self.requests: list[httpx2.Request] = []
         self.client = GitHubClient("gh-token", transport=httpx2.MockTransport(self._handle))
 
@@ -144,9 +148,26 @@ class FakeGitHub:
         self.requests.append(request)
         if self.status != 200:
             return httpx2.Response(self.status, json={"message": "nope"})
+        if request.url.path.endswith("/reviews"):
+            return self._reviews(request)
         if "/compare/" in request.url.path:
             return httpx2.Response(200, json={"merge_base_commit": {"sha": self.merge_base}})
         return httpx2.Response(200, json=self.pull)
+
+    def _reviews(self, request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            page = int(request.url.params["page"])
+            size = int(request.url.params["per_page"])
+            return httpx2.Response(200, json=self.posted[(page - 1) * size : page * size])
+        outcome = self.post_outcomes.pop(0) if self.post_outcomes else "accept"
+        if outcome.isdigit():
+            return httpx2.Response(int(outcome), json={"message": "nope"})
+        if outcome != "lost request":
+            url = f"https://github.com/octo/app/pull/7#pullrequestreview-{len(self.posted) + 1}"
+            self.posted.append({**json.loads(request.content), "html_url": url})
+        if outcome in {"lost request", "lost reply"}:
+            raise httpx2.ReadTimeout("no answer", request=request)
+        return httpx2.Response(200, json=self.posted[-1])
 
 
 class GitRepo:

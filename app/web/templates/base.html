@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Reviews{% endblock %} · PR review agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+  {% if refresh %}<meta http-equiv="refresh" content="4">{% endif %}
+</head>
+<body>
+  <header class="top">
+    <a class="home" href="/">PR review agent</a>
+    {% if session %}
+    <form method="post" action="/logout">
+      {% include "_csrf.html" %}<button class="quiet">Sign out</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% if flash %}<p class="notice {{ flash[0] }}" role="status">{{ flash[1] }}</p>{% endif %}
+    {% block main %}{% endblock %}
+  </main>
+</body>
+</html>

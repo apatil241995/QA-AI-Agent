@@ -47,6 +47,12 @@ class Review(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
+    publish_status: Mapped[str | None] = mapped_column(String(20))
+    # Hidden in the posted review, to recognise it if GitHub's reply got lost.
+    publish_key: Mapped[str | None] = mapped_column(String(32))
+    publish_message: Mapped[str | None] = mapped_column(Text)
+    github_review_url: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None]
 
     findings: Mapped[list["Finding"]] = relationship(
         back_populates="review", cascade="all, delete-orphan", order_by="Finding.id"
@@ -112,3 +118,26 @@ class Finding(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     review: Mapped[Review] = relationship(back_populates="findings")
+    decisions: Mapped[list["Decision"]] = relationship(
+        back_populates="finding", cascade="all, delete-orphan", order_by="Decision.id"
+    )
+
+
+class Decision(Base):
+    """Every choice a person made about a finding. Kept in full, as data for evaluation."""
+
+    __tablename__ = "decisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    finding_id: Mapped[int] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), index=True
+    )
+    # The finding's status after this decision.
+    status: Mapped[str] = mapped_column(String(20))
+    reject_reason: Mapped[str | None] = mapped_column(String(30))
+    note: Mapped[str | None] = mapped_column(Text)
+    # Edited fields: {name: {"from": old, "to": new}}
+    changes: Mapped[dict[str, Any] | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    finding: Mapped[Finding] = relationship(back_populates="decisions")

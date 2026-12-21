@@ -17,6 +17,7 @@ dependencies = [
     "jinja2>=3.1",
     "pydantic>=2.14",
     "pydantic-settings>=2.6",
+    "python-multipart>=0.0.30",
     "ruff>=0.17",
     "semgrep>=1.190",
     "sqlalchemy[asyncio]>=2.1",
